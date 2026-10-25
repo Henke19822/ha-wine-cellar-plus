@@ -371,6 +371,20 @@ try:
         page.click("dialog[open] button:has-text('One per wine')")
         check("one label per wine", page.locator("dialog[open] .lbl").count() == len([w for w in api("GET", "/api/wines")["wines"] if w["quantity"] > 0]))
         check("labels have a print button", page.locator("dialog[open] button:has-text('Print labels')").count() == 1)
+        # printing goes through a plain copy outside the dialog, so long lists are not cut off after a few pages
+        page.evaluate("() => { window.print = function () { window.__printed = (window.__printed || 0) + 1; }; }")
+        page.click("dialog[open] button:has-text('Print labels')")
+        check("printing labels uses a copy outside the dialog", page.evaluate("() => { const r = document.getElementById('printroot'); return !!r && !r.closest('dialog') && r.querySelectorAll('.lbl').length > 0; }"))
+        page.evaluate("() => window.dispatchEvent(new Event('afterprint'))")
+        check("the page is restored after printing labels", page.evaluate("() => !document.getElementById('printroot') && !document.body.classList.contains('printlabels')"))
+        page.keyboard.press("Escape")
+        page.evaluate("() => document.getElementById('menuBtn').click()")
+        page.wait_for_selector("dialog#menu[open] .mi")
+        page.fill("dialog#menu .mtitle", "Our list")
+        page.click("dialog#menu button:has-text('Print')")
+        check("printing the wine list copies every wine and the typed title", page.evaluate("() => { const r = document.getElementById('printroot'), d = document.querySelector('dialog#menu .mdoc'); return !!r && !r.closest('dialog') && r.querySelectorAll('.mi').length === d.querySelectorAll('.mi').length && r.querySelector('.mtitle').textContent === 'Our list'; }"))
+        page.evaluate("() => window.dispatchEvent(new Event('afterprint'))")
+        check("the page is restored after printing the list", page.evaluate("() => !document.getElementById('printroot') && !document.body.classList.contains('printmenu')"))
         page.keyboard.press("Escape")
 
         # ---- scanning a printed label opens the wine

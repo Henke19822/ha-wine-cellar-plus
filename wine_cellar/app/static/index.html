@@ -465,19 +465,15 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
   .dl{grid-template-columns:6rem 1fr}
 }
 @media (max-width:30rem){.two,.form2{grid-template-columns:1fr}}
+/* Printing uses a plain copy of the list or labels (#printroot) in the normal page flow.
+   A modal dialog lives in the browser's top layer, and printing it cuts the content off after a few pages. */
+#printroot{display:none}
 @media print{
-  body.printlabels{background:#fff!important;padding:0}
-  body.printlabels dialog#sheet{position:static;width:auto;max-height:none;box-shadow:none;border-radius:0;overflow:visible;background:#fff}
-  body.printlabels dialog#sheet .sh,body.printlabels dialog#sheet .sf,body.printlabels .nolabelprint{display:none!important}
-  body.printlabels dialog#sheet .sb{overflow:visible;max-height:none;padding:0}
+  body.printlabels,body.printmenu{background:#fff!important;padding:0!important;display:block}
+  body.printlabels > :not(#printroot),body.printmenu > :not(#printroot){display:none!important}
+  body.printlabels #printroot,body.printmenu #printroot{display:block}
   body.printlabels .lbl{border:1px dashed #bbb}
-  body.printmenu{background:#fff!important;padding:0}
-  body.printmenu .wc,body.printmenu .toast{display:none!important}
-  body.printmenu dialog#menu{position:static;width:auto;max-height:none;box-shadow:none;border-radius:0;overflow:visible;background:#fff}
-  body.printmenu .mbar{display:none}
-  body.printmenu .mscroll{overflow:visible;padding:0;background:#fff}
-  body.printmenu .mwrap{max-height:none}
-  body.printmenu .mdoc{box-shadow:none;max-width:none;padding:0}
+  body.printmenu .mdoc{box-shadow:none;max-width:none;padding:0;background:#fff}
   @page{margin:16mm}
 }
 </style>
@@ -1679,6 +1675,14 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     return svg;
   }
   function wineCode(r) { return 'WC' + r.id; }
+  /* Prints a copy of a node from the normal page flow, then puts the page back. */
+  function printFlat(node, cls) {
+    var old = $('printroot'); if (old) old.remove();
+    var root = h('div', { id: 'printroot' }, node);
+    document.body.appendChild(root); document.body.classList.add(cls);
+    var done = function () { document.body.classList.remove(cls); root.remove(); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done); setTimeout(function () { window.print(); }, 50);
+  }
   function openLabelSheet(list) {
     var scope = list ? 'one' : 'filtered', per = 'bottle', grid = h('div', { 'class': 'lbls' }), info = h('div', { 'class': 'note nolabelprint' });
     function chosen() { return list || (scope === 'all' ? stock() : sub(stock())).filter(function (r) { return r.qty > 0; }); }
@@ -1696,11 +1700,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     if (!list) opts.appendChild(h('div', { 'class': 'seg', role: 'group', 'aria-label': 'Which wines' }, [['filtered', 'Current filters'], ['all', 'Whole cellar']].map(function (p, i, a) { var b = h('button', { type: 'button', 'aria-pressed': scope === p[0] ? 'true' : 'false', text: p[1], onclick: function () { scope = p[0]; a.forEach(function (_, k) { bs[k].setAttribute('aria-pressed', a[k][0] === scope ? 'true' : 'false'); }); draw(); } }); bs[i] = b; return b; })));
     opts.appendChild(h('div', { 'class': 'seg', role: 'group', 'aria-label': 'How many' }, [['bottle', 'One per bottle'], ['wine', 'One per wine']].map(function (p, i, a) { var b = h('button', { type: 'button', 'aria-pressed': per === p[0] ? 'true' : 'false', text: p[1], onclick: function () { per = p[0]; a.forEach(function (_, k) { bs2[k].setAttribute('aria-pressed', a[k][0] === per ? 'true' : 'false'); }); draw(); } }); bs2[i] = b; return b; })));
     draw();
-    var printBtn = h('button', { type: 'button', 'class': 'btn primary', text: 'Print labels', onclick: function () {
-      document.body.classList.add('printlabels');
-      var done = function () { document.body.classList.remove('printlabels'); window.removeEventListener('afterprint', done); };
-      window.addEventListener('afterprint', done); setTimeout(function () { window.print(); }, 50);
-    } });
+    var printBtn = h('button', { type: 'button', 'class': 'btn primary', text: 'Print labels', onclick: function () { printFlat(grid.cloneNode(true), 'printlabels'); } });
     openSheet('Bottle labels', h('div', { 'class': 'f', style: 'gap:12px' },
       h('p', { 'class': 'note nolabelprint', text: 'Stick one on each bottle. Scan it with Scan in this app (USB scanner, or the camera on a phone) and the wine opens, ready to open one.' }), opts, info, grid), [printBtn]);
   }
@@ -2302,9 +2302,13 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
       info.textContent = fmtN(list.length) + (list.length === 1 ? ' wine' : ' wines') + ' from your current filters';
     }
     var printBtn = h('button', { type: 'button', 'class': 'btn primary', text: 'Print', onclick: function () {
-      document.body.classList.add('printmenu');
-      var done = function () { document.body.classList.remove('printmenu'); window.removeEventListener('afterprint', done); };
-      window.addEventListener('afterprint', done); setTimeout(function () { window.print(); }, 50);
+      var copy = doc.cloneNode(true);
+      ['mtitle', 'msub'].forEach(function (c) {  /* a copied input loses what was typed in it, so print the text instead */
+        var live = doc.querySelector('.' + c), dead = copy.querySelector('.' + c);
+        if (!live || !dead) return;
+        if (live.value.trim()) dead.replaceWith(h('div', { 'class': c, text: live.value })); else dead.remove();
+      });
+      printFlat(copy, 'printmenu');
     } });
     mdlg.replaceChildren(h('div', { 'class': 'mwrap' },
       h('div', { 'class': 'mbar' }, h('b', { text: 'Wine list' }), seg1, priceBtn, sbOn() ? srcSeg : null, info, h('span', { style: 'flex:1' }), printBtn, h('button', { type: 'button', 'class': 'btn ghost sm', text: 'Close', onclick: function () { mdlg.close(); } })),

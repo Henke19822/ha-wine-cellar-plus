@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.19.8
+- **Printing the wine list or the labels no longer stops after four pages.** Before, the printout was cut off and the first wines were missing when the list was long. The whole list now prints, however many pages it needs. Bottle labels are fixed the same way.
+- **Everyone in the household can open Cellar, not only administrators.** The sidebar entry is now shown to all Home Assistant users. Anyone who can open it can add, change and remove wines, so it suits a household. After updating, reload the Home Assistant page; if the entry does not show up, restart the add-on once.
 ## 0.19.7
 - **Renaming a wine now sticks.** Saving the edit form no longer puts the appellation back in front of the name. The wine name you type is saved exactly as you typed it (after the producer). The appellation stays its own field.
 - **Label reading can be switched off.** Settings, *Reading wine labels*: *Automatically when I add a photo* (as before), *Only when I tap Read the label*, or *Never, I enter everything by hand*. With *Never*, a label photo is only used as the picture, nothing is filled in and nothing is sent to Google.

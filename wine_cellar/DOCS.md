@@ -5,7 +5,7 @@ Your cellar is yours: it is kept in one file on your own Home Assistant, with no
 ## Install
 1. Add this repository with one tap: [Add to my Home Assistant](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fniklasschwarz-sketch%2Fha-wine-cellar) (it opens your own Home Assistant and asks you to confirm). Or by hand: Settings → Add-ons → Add-on store → ⋮ → Repositories → `https://github.com/niklasschwarz-sketch/ha-wine-cellar`.
 2. Install **Wine Cellar**. The first install builds the add-on on your own Home Assistant and downloads about 20 MB (the label reader), so it takes a few minutes.
-3. Start it and turn on **Show in sidebar**. Open **Cellar**.
+3. Start it and turn on **Show in sidebar**. Open **Cellar**. The sidebar entry is shown to every Home Assistant user, not only administrators, so the whole household can use it. Everyone who can open it can change the cellar.
 4. Tap **Add wine**, or **Import / export** and choose your CellarTracker CSV export (safe to repeat; matches on iWine).
 
 That is all. There is nothing to configure: the add-on keeps your cellar in its own database file, so it needs no database server and touches nothing else on your system.
