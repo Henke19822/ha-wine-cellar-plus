@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.19.12
+- **Restoring a big full copy now works.** The file is sent in small pieces, so Home Assistant no longer refuses large copies with "Error 413".
+
 ## 0.19.11
 - Small improvements.
 

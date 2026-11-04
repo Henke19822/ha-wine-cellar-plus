@@ -27,7 +27,7 @@ import drink  # noqa: E402
 import mqtt  # noqa: E402
 import pairing  # noqa: E402
 
-VERSION = "0.19.11"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
+VERSION = "0.19.12"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
 
 DB_TYPE = os.environ.get("DB_TYPE", "postgres")
 PORT = int(os.environ.get("PORT", "8099"))
@@ -1930,6 +1930,40 @@ def _restored_settings(saved):
     return out
 
 
+RESTORE_PARTS = {}  # upload id -> [bytearray, last touched]
+RESTORE_LOCK = threading.Lock()
+RESTORE_MAX = 128 * 1024 * 1024
+
+
+def restore_part(uid, offset, data):
+    """Collect a big full copy in pieces, so each request stays small enough for Home Assistant's proxy."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", uid or ""):
+        raise ApiError(400, "Bad upload id")
+    with RESTORE_LOCK:
+        t = time.time()
+        for k in [k for k, v in RESTORE_PARTS.items() if t - v[1] > 1800]:
+            del RESTORE_PARTS[k]
+        buf = RESTORE_PARTS.setdefault(uid, [bytearray(), t])
+        if offset == 0 and len(buf[0]):
+            buf[0] = bytearray()
+        if offset != len(buf[0]):
+            raise ApiError(409, "The upload got out of order. Try again.")
+        if offset + len(data) > RESTORE_MAX:
+            del RESTORE_PARTS[uid]
+            raise ApiError(413, "File too large")
+        buf[0].extend(data)
+        buf[1] = t
+        return {"received": len(buf[0])}
+
+
+def restore_finish(uid, confirm):
+    with RESTORE_LOCK:
+        buf = RESTORE_PARTS.pop(uid, None)
+    if buf is None:
+        raise ApiError(400, "Nothing was uploaded. Try again.")
+    return restore_backup(bytes(buf[0]), confirm)
+
+
 def restore_backup(raw, confirm=""):
     """Replace everything in the cellar with a full copy made by this app. All or nothing."""
     if confirm != "replace":
@@ -3225,6 +3259,10 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["backup.json"] and method == "GET":
             return self._send(200, export_json(q.get("pictures", ["1"])[0] != "0"), "application/json; charset=utf-8",
                               filename="wine-cellar-backup-%s.json" % now().strftime("%Y-%m-%d"))
+        if parts == ["restore", "part"] and method == "POST":
+            return self._send(200, restore_part(q.get("id", [""])[0], int(q.get("offset", ["0"])[0] or 0), self._body(6 * 1024 * 1024)))
+        if parts == ["restore", "finish"] and method == "POST":
+            return self._send(200, restore_finish(q.get("id", [""])[0], q.get("confirm", [""])[0]))
         if parts == ["restore"] and method == "POST":
             return self._send(200, restore_backup(self._body(64 * 1024 * 1024), q.get("confirm", [""])[0]))
         if parts == ["alerts", "drink"]:

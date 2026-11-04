@@ -694,7 +694,7 @@ try:
 
     # ---- full copy, with pictures, and restore
     bk = call("GET", "/api/backup.json")[1]
-    check("the full copy carries version, settings and drink alert settings", bk["version"] == "0.19.11" and bk["picturesIncluded"] is True and bk["settings"]["alerts"]["weekday"] == 2, (bk.get("version"), bk.get("settings")))
+    check("the full copy carries version, settings and drink alert settings", bk["version"] == "0.19.12" and bk["picturesIncluded"] is True and bk["settings"]["alerts"]["weekday"] == 2, (bk.get("version"), bk.get("settings")))
     withpic = [w for w in bk["wines"] if w.get("pictureData")]
     check("pictures travel inside the full copy", len(withpic) >= 1 and withpic[0].get("pictureMime"), len(withpic))
     small = call("GET", "/api/backup.json?pictures=0")[1]
@@ -714,6 +714,13 @@ try:
     after = {w["id"]: (w["producer"], w["quantity"], w.get("img") is not None) for w in wines()}
     check("restore brings back wines, ids, pictures and settings", s == 200 and r["wines"] == len(before) and after == before and r["pictures"] == len(withpic)
           and call("GET", "/api/alerts/drink")[1]["weekday"] == 2, (s, r))
+    s, r = call("POST", "/api/restore/part?id=testupload1&offset=0", raw=raw[:len(raw) // 2])
+    s2, r2 = call("POST", "/api/restore/part?id=testupload1&offset=5", raw=b"x")
+    s3, r3 = call("POST", "/api/restore/part?id=testupload1&offset=%d" % (len(raw) // 2), raw=raw[len(raw) // 2:])
+    s4, r4 = call("POST", "/api/restore/finish?confirm=replace&id=testupload1")
+    check("restore works when the copy is sent in pieces", s == 200 and s2 == 409 and s3 == 200 and s4 == 200 and r4["wines"] == len(before), (s, s2, s3, s4, r4))
+    s, r = call("POST", "/api/restore/finish?confirm=replace&id=testupload1")
+    check("a finished upload cannot be restored twice", s == 400, (s, r))
     s, r = call("POST", "/api/restore?confirm=replace", raw=json.dumps({"app": "wine-cellar", "wines": [{"id": 1, "producer": "Only"}, {"id": 1, "producer": "Dup"}, {"id": -3, "producer": "Bad"}]}).encode())
     check("restore skips bad and duplicate entries", s == 200 and r["wines"] == 1 and r["skipped"] == 2 and [w["producer"] for w in wines()] == ["Only"], (s, r))
     s, w = call("POST", "/api/wines", {"producer": "Next", "wine": "x"})

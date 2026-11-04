@@ -686,6 +686,17 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     });
   }
 
+  /* A big full copy goes up in small pieces, so Home Assistant's proxy does not refuse it. */
+  function restoreInParts(buf) {
+    var id = Math.random().toString(36).slice(2) + Date.now().toString(36), size = 3 * 1024 * 1024, pos = 0;
+    function next() {
+      if (pos >= buf.byteLength && pos > 0) return api('POST', 'api/restore/finish?confirm=replace&id=' + id);
+      var end = Math.min(pos + size, buf.byteLength), at = pos;
+      return api('POST', 'api/restore/part?id=' + id + '&offset=' + at, null, buf.slice(at, end), 'application/octet-stream').then(function () { pos = end; return next(); });
+    }
+    return next();
+  }
+
   /* ---------- data ---------- */
   var rows = [], checkins = [];
   var places = [], NOPLACE = 'No place';
@@ -2691,7 +2702,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
             var f = inp.files && inp.files[0]; if (!f) return;
             if (!window.confirm('Restore from ' + f.name + '?\n\nThis replaces EVERYTHING in the cellar: wines, bottles, history, places and settings. If the file has no pictures, the current pictures are removed too.\n\nDownload a full copy first if you are unsure.')) return;
             toast('Restoring ' + f.name + '…');
-            f.arrayBuffer().then(function (buf) { return api('POST', 'api/restore?confirm=replace', null, buf, 'application/json'); })
+            f.arrayBuffer().then(function (buf) { return restoreInParts(buf); })
               .then(function (res) { return load().then(function () { toast('Restored ' + res.wines + ' wines, ' + res.bottles + ' bottles' + (res.pictures ? ', ' + res.pictures + ' pictures' : '') + (res.skipped ? ', ' + res.skipped + ' entries skipped' : '')); }); })
               .catch(function (e) { toast(e.message); });
           });
