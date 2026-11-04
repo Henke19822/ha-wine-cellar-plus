@@ -27,7 +27,7 @@ import drink  # noqa: E402
 import mqtt  # noqa: E402
 import pairing  # noqa: E402
 
-VERSION = "0.19.14"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
+VERSION = "0.19.15"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
 
 DB_TYPE = os.environ.get("DB_TYPE", "postgres")
 PORT = int(os.environ.get("PORT", "8099"))
@@ -2746,7 +2746,7 @@ def read_label_claude(blob):
         raise ApiError(400, "That is not a picture")
     body = {
         "model": CLAUDE_MODEL,
-        "max_tokens": 600,
+        "max_tokens": 2000,
         "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(blob).decode("ascii")}},
             {"type": "text", "text": LABEL_PROMPT},
@@ -2783,12 +2783,21 @@ def read_label_claude(blob):
             except (urllib.error.URLError, OSError, ValueError) as e:
                 log("Label reading: could not reach Claude: %s" % type(e).__name__)
                 raise ApiError(502, "Could not reach Claude. Check the internet connection of Home Assistant.")
+    text = ""
+    ans = None
     try:
         data = json.loads(raw.decode("utf-8"))
         text = "".join(p.get("text", "") for p in (data.get("content") or []) if isinstance(p, dict) and p.get("type") == "text").strip()
-        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
-        ans = json.loads(text)
+        found = re.search(r"\{.*\}", text, re.S)  # the answer may come with a sentence around it or in a code block
+        ans = json.loads(found.group(0)) if found else None
     except (ValueError, AttributeError, TypeError):
+        ans = None
+    if ans is None:
+        try:
+            why = data.get("stop_reason")
+        except Exception:
+            why = "?"
+        log("Label reading: could not understand Claude's answer (stop_reason=%s, %d characters): %s" % (why, len(text), " ".join(text.split())[:300]))
         raise ApiError(502, "Claude gave an answer that could not be understood. Try again.")
     if isinstance(ans, list) and ans and isinstance(ans[0], dict):
         ans = ans[0]

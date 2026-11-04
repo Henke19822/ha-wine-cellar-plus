@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.19.15
+- Reading labels with Claude copes with answers that come with extra text, and leaves a clue in the app log if it still fails.
+
 ## 0.19.14
 - **Fixed reading labels with Claude** (the newer models refuse a setting the app sent).
 
