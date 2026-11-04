@@ -27,7 +27,7 @@ import drink  # noqa: E402
 import mqtt  # noqa: E402
 import pairing  # noqa: E402
 
-VERSION = "0.19.10"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
+VERSION = "0.19.11"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
 
 DB_TYPE = os.environ.get("DB_TYPE", "postgres")
 PORT = int(os.environ.get("PORT", "8099"))
@@ -1246,7 +1246,7 @@ def delete_review(rid):
 
 # ---------------------------------------------------------------- app settings (country, currency, units)
 def app_settings():
-    d = {"country": "", "currency": "EUR", "tempUnit": "C", "formats": "auto", "paper": "A4", "sekRate": EUR_SEK, "places": False, "shelfNotes": False, "labelReading": "auto"}
+    d = {"country": "", "currency": "EUR", "tempUnit": "C", "formats": "auto", "paper": "A4", "sekRate": EUR_SEK, "places": False, "shelfNotes": False, "regionMap": False, "labelReading": "auto"}
     try:
         saved = json.loads(meta_get("app_settings") or "null")
     except ValueError:
@@ -1299,7 +1299,7 @@ def save_app_settings(data):
         if v is None or v <= 0 or v > 100000:
             raise ApiError(400, "The exchange rate to SEK must be a positive number")
         new["sekRate"] = v
-    for key in ("places", "shelfNotes"):
+    for key in ("places", "shelfNotes", "regionMap"):
         if key in data:
             new[key] = bool(data.get(key))
     if "labelReading" in data:
@@ -1890,7 +1890,7 @@ def _restored_settings(saved):
             d["paper"] = a["paper"]
         if num(a.get("sekRate"), None) and 0 < num(a.get("sekRate"), None) <= 100000:
             d["sekRate"] = num(a.get("sekRate"), None)
-        for k in ("places", "shelfNotes"):
+        for k in ("places", "shelfNotes", "regionMap"):
             if k in a:
                 d[k] = bool(a[k])
         if a.get("labelReading") in ("auto", "manual", "off"):

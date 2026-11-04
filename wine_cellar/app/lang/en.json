@@ -783,6 +783,19 @@
   "Never, I enter everything by hand": "Never, I enter everything by hand",
   "Reading wine labels": "Reading wine labels",
   "Reading wine labels from photos": "Reading wine labels from photos",
-  "When a photo of a label is added, the details can be filled in for you. Choose Never to type them yourself. Photos are only sent to Google if you have set a Gemini key.": "When a photo of a label is added, the details can be filled in for you. Choose Never to type them yourself. Photos are only sent to Google if you have set a Gemini key."
+  "When a photo of a label is added, the details can be filled in for you. Choose Never to type them yourself. Photos are only sent to Google if you have set a Gemini key.": "When a photo of a label is added, the details can be filled in for you. Choose Never to type them yourself. Photos are only sent to Google if you have set a Gemini key.",
+  "Wine map": "Wine map",
+  "Show a map of where your wines come from on the Stats page.": "Show a map of where your wines come from on the Stats page.",
+  "Where your wines come from": "Where your wines come from",
+  "Chart": "Chart",
+  "Tiles": "Tiles",
+  "Map view": "Map view",
+  "other regions": "other regions",
+  "Show these wines": "Show these wines",
+  "Tap a tile for details.": "Tap a tile for details.",
+  "Tap a bubble for details.": "Tap a bubble for details.",
+  "Outside this view": "Outside this view",
+  "No region set": "No region set",
+  "Wine regions in Europe by latitude and longitude": "Wine regions in Europe by latitude and longitude"
  }
 }

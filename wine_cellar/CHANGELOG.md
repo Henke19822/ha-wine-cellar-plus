@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.19.11
+- Small improvements.
+
 ## 0.19.10
 - **"Add-on" is now "app" everywhere,** to match what Home Assistant calls them today (Settings → Apps). The install steps, the in-app messages and the Swedish texts all use the new name. The README mentions the old name once, for people on older Home Assistant versions.
 

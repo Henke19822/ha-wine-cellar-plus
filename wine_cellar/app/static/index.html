@@ -1536,7 +1536,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
   function openSettings(first) {
     api('GET', 'api/settings').then(function (d) {
       COUNTRY_LIST = d.countries;
-      var cur = {}; ['country', 'currency', 'tempUnit', 'formats', 'paper', 'sekRate', 'places', 'shelfNotes'].forEach(function (k) { cur[k] = d[k]; });
+      var cur = {}; ['country', 'currency', 'tempUnit', 'formats', 'paper', 'sekRate', 'places', 'shelfNotes', 'regionMap'].forEach(function (k) { cur[k] = d[k]; });
       if (!d.saved) {
         var m = /[-_]([A-Za-z]{2})$/.exec(browserLocale()), g = m && d.countries.filter(function (c) { return c.code === m[1].toUpperCase(); })[0];
         if (g) { cur.country = g.code; cur.currency = g.currency; }
@@ -1570,6 +1570,8 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
       currency.addEventListener('change', sync); sync();
       var plChk = h('input', { type: 'checkbox', id: 's_places' }); plChk.checked = !!cur.places;
       var snChk = h('input', { type: 'checkbox', id: 's_notes' }); snChk.checked = !!cur.shelfNotes;
+      var mapChk = h('input', { type: 'checkbox', id: 's_map' }); mapChk.checked = !!cur.regionMap;
+      var mapBox = h('label', { 'for': 's_map', style: 'display:flex;gap:10px;align-items:flex-start;min-height:44px' }, mapChk, h('span', {}, h('b', { text: 'Wine map' }), h('span', { 'class': 'note', style: 'display:block', text: 'Show a map of where your wines come from on the Stats page.' })));
       var lrSel = h('select', { 'class': 'in', id: 's_label', 'aria-label': 'Reading wine labels from photos' },
         h('option', { value: 'auto', text: 'Automatically when I add a photo' }), h('option', { value: 'manual', text: 'Only when I tap Read the label' }), h('option', { value: 'off', text: 'Never, I enter everything by hand' }));
       lrSel.value = cur.labelReading || 'auto';
@@ -1586,18 +1588,18 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
         cur.places ? h('button', { type: 'button', 'class': 'btn', text: 'Manage places…', onclick: function () { openPlacesSheet(); } }) : h('p', { 'class': 'note', text: 'Turn this on and save, then add your places under More, Storage places. Your current shelf texts become places automatically.' }));
       var save = h('button', { type: 'button', 'class': 'btn primary', text: 'Save', onclick: function () {
         msg.textContent = ''; save.disabled = true;
-        var body = { country: country.value, currency: currency.value, tempUnit: unit.value, formats: fm.value, paper: paper.value, places: plChk.checked, shelfNotes: snChk.checked, labelReading: lrSel.value };
+        var body = { country: country.value, currency: currency.value, tempUnit: unit.value, formats: fm.value, paper: paper.value, places: plChk.checked, shelfNotes: snChk.checked, regionMap: mapChk.checked, labelReading: lrSel.value };
         if (!sekBox.hidden) body.sekRate = rate.value.replace(',', '.');
         if (!convBox.hidden && conv.value.trim()) body.convertRate = conv.value.replace(',', '.');
         api('PUT', 'api/settings', body).then(function (res) {
-          cfg.settings = { country: res.country, currency: res.currency, tempUnit: res.tempUnit, formats: res.formats, paper: res.paper, sekRate: res.sekRate, places: res.places, shelfNotes: res.shelfNotes, labelReading: res.labelReading || 'auto' }; cfg.settingsSaved = true; cfg.eurSek = res.sekRate; madePlaces = res.placesMade || 0;
+          cfg.settings = { country: res.country, currency: res.currency, tempUnit: res.tempUnit, formats: res.formats, paper: res.paper, sekRate: res.sekRate, places: res.places, shelfNotes: res.shelfNotes, regionMap: res.regionMap, labelReading: res.labelReading || 'auto' }; cfg.settingsSaved = true; cfg.eurSek = res.sekRate; madePlaces = res.placesMade || 0;
           applyLocale(); return load();
         }).then(function () { toast(madePlaces ? 'Settings saved. ' + madePlaces + (madePlaces === 1 ? ' place was' : ' places were') + ' made from your shelf texts.' : 'Settings saved'); dlg.close(); }).catch(function (e) { msg.textContent = e.message; save.disabled = false; });
       } });
       var fld = function (t, n) { return h('div', { 'class': 'f', style: 'gap:6px' }, h('div', { 'class': 'lab', text: t }), n); };
       openSheet('Settings', h('div', { 'class': 'f', style: 'gap:14px' },
         h('p', { 'class': 'note', text: first ? 'Welcome. Choose where you live so prices, dates and units look right. You can change this later under More, Settings.' : 'Choose where you live. Picking a country suggests the currency, units and paper size, and you can still change each one.' }),
-        fld('Country', country), fld('Currency', currency), convBox, sekBox, fld('Temperature unit', unit), fld('Numbers and dates', fm), fld('Paper size for printing', paper), plBox, lrBox,
+        fld('Country', country), fld('Currency', currency), convBox, sekBox, fld('Temperature unit', unit), fld('Numbers and dates', fm), fld('Paper size for printing', paper), plBox, mapBox, lrBox,
         h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'On this device' }),
           langBox,
           h('div', { 'class': 'row' }, h('button', { type: 'button', 'class': 'btn', text: 'Appearance…', onclick: openAppearance }), h('button', { type: 'button', 'class': 'btn', text: 'Customise the menu…', onclick: openNavEditor })),
@@ -2714,7 +2716,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
   }
 
   /* ---------- stats ---------- */
-  var st = { metric: 'bottles', scope: 'all' };
+  var st = { metric: 'bottles', scope: 'all', mapView: null };
   var sdlg = $('stats');
   sdlg.addEventListener('click', function (e) { if (e.target === sdlg) sdlg.close(); });
   var METRICS = { bottles: ['Bottles', function (r) { return r.qty; }, fmtN], value: ['Value', function (r) { return r.val * r.qty; }, function (n) { return eur0.format(n); }], paid: ['Paid', function (r) { return r.price * r.qty; }, function (n) { return eur0.format(n); }] };
@@ -2745,6 +2747,159 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     if (limit && a.length > limit) { var rest = sum(a.slice(limit), function (e) { return e.n; }); a = a.slice(0, limit); if (rest > 0) a.push({ label: 'Others', n: rest, hex: OTHER_HEX }); }
     return a;
   }
+  /* ---------- where the wines come from (switched on in Settings) ---------- */
+  function regionMapOn() { return !!((cfg.settings || {}).regionMap) && !demoMode; }
+  var MAPREG = {
+    'bordeaux': [44.85, -0.6], 'burgundy': [47.0, 4.8], 'bourgogne': [47.0, 4.8], 'champagne': [49.05, 3.95], 'rhone valley': [44.6, 4.8], 'rhone': [44.6, 4.8],
+    'alsace': [48.2, 7.35], 'loire valley': [47.3, 0.7], 'loire': [47.3, 0.7], 'languedoc roussillon': [43.5, 3.0], 'languedoc': [43.5, 3.0], 'roussillon': [42.7, 2.9],
+    'provence': [43.5, 6.1], 'beaujolais': [46.1, 4.65], 'southwest france': [43.7, 0.8], 'sud ouest': [43.7, 0.8], 'jura': [46.7, 5.7], 'savoie': [45.6, 6.1], 'corsica': [42.1, 9.1],
+    'piedmont': [44.7, 8.0], 'piemonte': [44.7, 8.0], 'tuscany': [43.4, 11.2], 'toscana': [43.4, 11.2], 'veneto': [45.5, 11.1], 'lombardy': [45.6, 9.9],
+    'friuli venezia giulia': [46.0, 13.4], 'friuli': [46.0, 13.4], 'trentino alto adige': [46.4, 11.3], 'alto adige': [46.4, 11.3], 'emilia romagna': [44.5, 11.3],
+    'umbria': [42.9, 12.5], 'marche': [43.4, 13.2], 'abruzzo': [42.3, 14.0], 'lazio': [41.9, 12.6], 'campania': [40.9, 14.8], 'puglia': [40.9, 16.6], 'apulia': [40.9, 16.6],
+    'basilicata': [40.6, 16.0], 'calabria': [39.0, 16.6], 'sicily': [37.6, 14.2], 'sicilia': [37.6, 14.2], 'sardinia': [40.1, 9.0], 'sardegna': [40.1, 9.0], 'liguria': [44.3, 8.8],
+    'mosel': [49.9, 7.0], 'mosel saar ruwer': [49.9, 7.0], 'pfalz': [49.3, 8.2], 'rheingau': [50.0, 8.0], 'rheinhessen': [49.8, 8.2], 'nahe': [49.8, 7.6], 'baden': [48.2, 7.9],
+    'franken': [49.8, 10.0], 'wurttemberg': [49.0, 9.2], 'ahr': [50.5, 7.1],
+    'wachau': [48.4, 15.4], 'burgenland': [47.8, 16.6], 'niederosterreich': [48.4, 15.8], 'lower austria': [48.4, 15.8], 'kamptal': [48.5, 15.7], 'styria': [46.8, 15.5], 'steiermark': [46.8, 15.5],
+    'rioja': [42.4, -2.5], 'ribera del duero': [41.65, -3.7], 'priorat': [41.2, 0.8], 'rias baixas': [42.4, -8.7], 'rueda': [41.4, -4.9], 'navarra': [42.5, -1.6], 'catalonia': [41.4, 1.7],
+    'penedes': [41.4, 1.7], 'jerez': [36.7, -6.1], 'sherry': [36.7, -6.1], 'toro': [41.5, -5.4], 'bierzo': [42.6, -6.6], 'la mancha': [39.2, -3.0], 'jumilla': [38.5, -1.3],
+    'douro': [41.15, -7.6], 'dao': [40.5, -7.9], 'alentejo': [38.3, -7.9], 'vinho verde': [41.6, -8.4], 'bairrada': [40.4, -8.5],
+    'tokaj': [48.1, 21.4], 'tokaji': [48.1, 21.4], 'eger': [47.9, 20.4], 'villany': [45.9, 18.45], 'valais': [46.2, 7.4], 'vaud': [46.5, 6.6], 'santorini': [36.4, 25.4],
+    'napa valley': [38.5, -122.3], 'napa': [38.5, -122.3], 'sonoma': [38.5, -122.9], 'sonoma county': [38.5, -122.9], 'california': [37.0, -120.5], 'oregon': [45.2, -123.1],
+    'willamette valley': [45.2, -123.1], 'washington': [46.3, -119.5], 'mendoza': [-33.0, -68.8], 'barossa valley': [-34.55, 138.95], 'south australia': [-34.9, 138.6],
+    'mclaren vale': [-35.2, 138.55], 'victoria': [-37.0, 145.0], 'margaret river': [-33.95, 115.05], 'western australia': [-31.9, 115.9], 'hunter valley': [-32.7, 151.3],
+    'marlborough': [-41.5, 173.9], 'central otago': [-45.0, 169.2], 'hawke s bay': [-39.6, 176.8], 'hawkes bay': [-39.6, 176.8], 'martinborough': [-41.2, 175.5], 'auckland': [-36.8, 174.7],
+    'western cape': [-33.9, 19.0], 'stellenbosch': [-33.9, 18.85], 'franschhoek': [-33.9, 19.1], 'swartland': [-33.3, 18.7], 'maipo valley': [-33.7, -70.8], 'colchagua': [-34.6, -71.2],
+    'casablanca valley': [-33.3, -71.4]
+  };
+  var MAPCTRY = {
+    'france': [46.6, 2.4], 'italy': [42.8, 12.5], 'germany': [51.0, 10.4], 'spain': [40.0, -3.7], 'portugal': [39.6, -8.0], 'austria': [47.6, 14.5], 'hungary': [47.1, 19.5],
+    'switzerland': [46.8, 8.2], 'greece': [39.1, 22.9], 'slovenia': [46.1, 14.8], 'croatia': [45.1, 15.2], 'romania': [45.9, 24.9], 'bulgaria': [42.7, 25.5], 'czech republic': [49.8, 15.5],
+    'slovakia': [48.7, 19.7], 'luxembourg': [49.8, 6.1], 'united kingdom': [52.4, -1.5], 'moldova': [47.2, 28.5], 'georgia': [42.0, 43.5], 'lebanon': [33.9, 35.9], 'israel': [31.5, 34.8],
+    'turkey': [39.0, 35.0], 'usa': [39.8, -98.6], 'canada': [50.0, -100.0], 'mexico': [23.6, -102.5], 'argentina': [-34.0, -66.0], 'chile': [-33.4, -70.7], 'uruguay': [-32.5, -56.0],
+    'brazil': [-14.2, -51.9], 'australia': [-33.0, 146.0], 'new zealand': [-41.0, 173.0], 'south africa': [-33.5, 20.5]
+  };
+  var MAPALIAS = { 'united states': 'usa', 'united states of america': 'usa', 'us': 'usa', 'uk': 'united kingdom', 'england': 'united kingdom', 'great britain': 'united kingdom', 'scotland': 'united kingdom', 'czechia': 'czech republic' };
+  var MAPTILE = { 'canada': [2, 1, 'CA'], 'united kingdom': [5, 1, 'GB'], 'czech republic': [7, 1, 'CZ'], 'slovakia': [8, 1, 'SK'], 'romania': [9, 1, 'RO'],
+    'usa': [2, 2, 'US'], 'france': [5, 2, 'FR'], 'germany': [6, 2, 'DE'], 'austria': [7, 2, 'AT'], 'hungary': [8, 2, 'HU'], 'bulgaria': [9, 2, 'BG'], 'georgia': [10, 2, 'GE'], 'moldova': [11, 2, 'MD'],
+    'mexico': [2, 3, 'MX'], 'portugal': [3, 3, 'PT'], 'spain': [4, 3, 'ES'], 'switzerland': [5, 3, 'CH'], 'italy': [6, 3, 'IT'], 'slovenia': [7, 3, 'SI'], 'croatia': [8, 3, 'HR'], 'greece': [9, 3, 'GR'], 'turkey': [10, 3, 'TR'], 'lebanon': [11, 3, 'LB'],
+    'luxembourg': [4, 2, 'LU'], 'brazil': [4, 4, 'BR'], 'israel': [11, 4, 'IL'], 'chile': [2, 5, 'CL'], 'argentina': [3, 5, 'AR'], 'uruguay': [4, 5, 'UY'], 'south africa': [7, 5, 'ZA'], 'australia': [10, 5, 'AU'], 'new zealand': [11, 5, 'NZ'] };
+  function mapCountryKey(name) { var k = fold(name).trim(); return MAPALIAS[k] || k; }
+  function mapGroup(list, val) {
+    var regs = new Map(), none = 0;
+    list.forEach(function (r) {
+      var reg = r.region === 'Unknown' ? '' : r.region, ck = mapCountryKey(r.country === 'Unknown' ? '' : r.country), rk = fold(reg).trim(), pt = rk && MAPREG[rk], id, e;
+      if (pt) id = 'r:' + rk; else if (MAPCTRY[ck]) id = 'c:' + ck; else { none += val(r); return; }
+      e = regs.get(id);
+      if (!e) { e = { id: id, name: pt ? reg : r.country, country: r.country, other: !pt, pt: pt || MAPCTRY[ck], n: 0, bottles: 0 }; regs.set(id, e); }
+      e.n += val(r); e.bottles += r.qty;
+    });
+    return { items: Array.from(regs.values()).sort(function (a, b) { return b.n - a.n; }), none: none };
+  }
+  function mapCard(list, val, fmt, m, card, repaint) {
+    var view = st.mapView || (window.innerWidth < 640 ? 'tiles' : 'chart');
+    var det = h('p', { 'class': 'note', style: 'min-height:1.4em;margin:8px 0 0' });
+    var body = h('div', {});
+    var g = mapGroup(list, val), items = g.items;
+    var seg = h('div', { 'class': 'seg', role: 'group', 'aria-label': 'Map view' }, [['chart', 'Chart'], ['tiles', 'Tiles']].map(function (p) {
+      return h('button', { type: 'button', 'aria-pressed': view === p[0] ? 'true' : 'false', text: p[1], onclick: function () { st.mapView = p[0]; repaint(); } });
+    }));
+    function show(e, reg) {
+      var bits = [h('b', { text: e.name })];
+      if (e.other) bits.push(' · ', 'other regions');
+      bits.push(' · ', e.bottles + (e.bottles === 1 ? ' bottle' : ' bottles'));
+      if (st.metric !== 'bottles') bits.push(' · ', fmt(e.n));
+      if (reg && DIMS.region) bits.push(' ', h('button', { type: 'button', 'class': 'btn sm', text: 'Show these wines', onclick: function () { Object.keys(DIM_LABEL).forEach(function (k) { state[k].clear(); }); state.q = ''; $('q').value = ''; state.region.add(reg); sdlg.close(); render(); } }));
+      det.replaceChildren.apply(det, bits);
+    }
+    if (!items.length) {
+      body.appendChild(h('p', { 'class': 'empty', text: 'Nothing to show.' }));
+    } else if (view === 'tiles') {
+      var byC = new Map();
+      list.forEach(function (r) {
+        var ck = mapCountryKey(r.country === 'Unknown' ? '' : r.country); if (!ck) return;
+        var c = byC.get(ck); if (!c) { c = { name: r.country, key: ck, n: 0, bottles: 0, regs: new Map() }; byC.set(ck, c); }
+        c.n += val(r); c.bottles += r.qty; if (r.region !== 'Unknown') c.regs.set(r.region, (c.regs.get(r.region) || 0) + val(r));
+      });
+      var cs = Array.from(byC.values()), max = Math.max.apply(null, cs.map(function (c) { return c.n; }).concat([1e-9]));
+      var grid = h('div', { style: 'display:grid;grid-template-columns:repeat(11,minmax(0,1fr));grid-auto-rows:46px;gap:5px' }), extra = 0;
+      cs.forEach(function (c) {
+        var t = MAPTILE[c.key], col, row, code;
+        if (t) { col = t[0]; row = t[1]; code = t[2]; } else { col = (extra % 11) + 1; row = 6 + Math.floor(extra / 11); extra++; code = fold(c.name).trim().slice(0, 3).toUpperCase(); }
+        var pct = Math.round(14 + 80 * c.n / max), strong = pct > 50;
+        var b = h('button', { type: 'button', title: c.name + ', ' + fmt(c.n), 'aria-label': c.name + ', ' + c.bottles + ' bottles',
+          style: 'grid-column:' + col + ';grid-row:' + row + ';border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;cursor:pointer;font:inherit;background:color-mix(in srgb,var(--wine-red) ' + pct + '%,transparent);color:' + (strong ? '#fff' : 'var(--fg)') },
+          h('b', { style: 'font-size:.82rem;font-weight:600', text: code, 'translate': 'no' }), h('span', { style: 'font-size:.75rem', text: fmtN(c.bottles) }));
+        b.addEventListener('click', function () {
+          var top = Array.from(c.regs, function (kv) { return kv; }).sort(function (a, z) { return z[1] - a[1]; }).slice(0, 4).map(function (kv) { return kv[0] + ' ' + fmt(kv[1]); }).join(', ');
+          show({ name: c.name, other: false, bottles: c.bottles, n: c.n }, null); if (top) det.appendChild(document.createTextNode(' · ' + top));
+        });
+        grid.appendChild(b);
+      });
+      body.appendChild(grid);
+      det.textContent = 'Tap a tile for details.';
+    } else {
+      var W = 680;
+      var inEu = items.filter(function (e) { return e.pt[0] >= 35 && e.pt[0] <= 55 && e.pt[1] >= -10 && e.pt[1] <= 30; });
+      var outEu = items.filter(function (e) { return inEu.indexOf(e) < 0; });
+      var las = inEu.map(function (e) { return e.pt[0]; }).concat([45]), los = inEu.map(function (e) { return e.pt[1]; }).concat([5]);
+      var latMax = Math.min(56, Math.max.apply(null, las) + 1.8), latMin = Math.max(34, Math.min.apply(null, las) - 1.8);
+      var lonMin = Math.max(-11, Math.min.apply(null, los) - 2.5), lonMax = Math.min(31, Math.max.apply(null, los) + 2.5);
+      var pp = Math.min(22, (W - 60) / (lonMax - lonMin)), yp = pp * 1.3, HH = Math.round(18 + (latMax - latMin) * yp + 26);
+      var X = function (lon) { return 30 + (lon - lonMin) * pp; }, Y = function (lat) { return 18 + (latMax - lat) * yp; };
+      var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + HH, width: '100%', role: 'img', 'aria-label': 'Wine regions in Europe by latitude and longitude' }), t;
+      [-10, 0, 10, 20, 30].filter(function (lo) { return lo >= lonMin && lo <= lonMax; }).forEach(function (lo) { svgEl('line', { x1: X(lo), y1: 8, x2: X(lo), y2: HH - 18, stroke: 'var(--line)', 'stroke-width': 1 }, svg); t = svgEl('text', { x: X(lo), y: HH - 5, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--muted)' }, svg); t.textContent = Math.abs(lo) + '°' + (lo < 0 ? 'W' : (lo > 0 ? 'E' : '')); });
+      [35, 40, 45, 50, 55].filter(function (la) { return la >= latMin && la <= latMax; }).forEach(function (la) { svgEl('line', { x1: 24, y1: Y(la), x2: W - 10, y2: Y(la), stroke: 'var(--line)', 'stroke-width': 1 }, svg); t = svgEl('text', { x: 2, y: Y(la) - 3, 'font-size': 11, fill: 'var(--muted)' }, svg); t.textContent = la + '°N'; });
+      var mx = Math.max.apply(null, inEu.map(function (e) { return e.n; }).concat([1e-9])), P = inEu.map(function (e) { return { e: e, x: X(e.pt[1]), y: Y(e.pt[0]), r: Math.round((4 + Math.sqrt(e.n / mx) * 18) * 10) / 10 }; });
+      P.forEach(function (p) { p.ox = p.x; p.oy = p.y; });
+      for (var it = 0; it < 80; it++) {
+        for (var i = 0; i < P.length; i++) for (var j = i + 1; j < P.length; j++) {
+          var dx = P[j].x - P[i].x, dy = P[j].y - P[i].y, dd = Math.sqrt(dx * dx + dy * dy) || 0.01, need = P[i].r + P[j].r + 2;
+          if (dd < need) { var mv = (need - dd) / 2, ux = dx / dd, uy = dy / dd; P[i].x -= ux * mv; P[i].y -= uy * mv; P[j].x += ux * mv; P[j].y += uy * mv; }
+        }
+        P.forEach(function (p) { p.x += (p.ox - p.x) * 0.03; p.y += (p.oy - p.y) * 0.03; });
+      }
+      var rects = [];
+      function free(rc) {
+        if (rc.x < 2 || rc.x + rc.w > W - 2 || rc.y < 2 || rc.y + rc.h > HH - 22) return false;
+        for (var a = 0; a < rects.length; a++) { var o = rects[a]; if (rc.x < o.x + o.w && rc.x + rc.w > o.x && rc.y < o.y + o.h && rc.y + rc.h > o.y) return false; }
+        return !P.some(function (p) { return rc.x < p.x + p.r && rc.x + rc.w > p.x - p.r && rc.y < p.y + p.r && rc.y + rc.h > p.y - p.r; });
+      }
+      P.forEach(function (p) {
+        var gr = svgEl('g', { style: 'cursor:pointer', tabindex: '0', role: 'button', 'aria-label': p.e.name + ', ' + p.e.bottles + ' bottles' }, svg);
+        svgEl('circle', { cx: Math.round(p.x), cy: Math.round(p.y), r: p.r, fill: 'var(--wine-red)', 'fill-opacity': p.e.other ? 0.18 : 0.85, stroke: 'var(--wine-red)', 'stroke-width': 1.5, 'stroke-dasharray': p.e.other ? '3 3' : null }, gr);
+        t = svgEl('title', {}, gr); t.textContent = p.e.name + ', ' + fmt(p.e.n);
+        var act = function () { show(p.e, p.e.other ? null : p.e.name); };
+        gr.addEventListener('click', act); gr.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); act(); } });
+      });
+      P.slice().sort(function (a, b) { return b.e.n - a.e.n; }).slice(0, 18).forEach(function (p) {
+        var label = p.e.name + ' ' + fmtN(p.e.bottles), w = label.length * 6.3 + 4, hh = 14;
+        var cand = [];
+        [4, 14, 28].forEach(function (d) {
+          cand.push(['start', p.x + p.r + d, p.y - 7], ['end', p.x - p.r - d, p.y - 7], ['middle', p.x, p.y + p.r + d - 2], ['middle', p.x, p.y - p.r - d - 12],
+            ['start', p.x + p.r * 0.7 + d, p.y + p.r * 0.7 + d - 6], ['end', p.x - p.r * 0.7 - d, p.y + p.r * 0.7 + d - 6], ['start', p.x + p.r * 0.7 + d, p.y - p.r * 0.7 - d - 8], ['end', p.x - p.r * 0.7 - d, p.y - p.r * 0.7 - d - 8]);
+        });
+        for (var c = 0; c < cand.length; c++) {
+          var an = cand[c][0], lx = cand[c][1], ly = cand[c][2], rc = { x: an === 'start' ? lx : (an === 'end' ? lx - w : lx - w / 2), y: ly, w: w, h: hh };
+          if (free(rc)) { rects.push(rc); t = svgEl('text', { x: Math.round(lx), y: Math.round(ly + 11), 'text-anchor': an, 'font-size': 12, fill: 'var(--fg)', 'pointer-events': 'none', 'translate': 'no' }, svg); t.textContent = label; break; }
+        }
+      });
+      body.appendChild(svg);
+      if (outEu.length || g.none) {
+        var chips = h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px' }, h('span', { 'class': 'sm', text: 'Outside this view' }));
+        var chip = function (txt, e) {
+          var c = h('button', { type: 'button', style: 'font:inherit;font-size:.78rem;padding:2px 10px;border-radius:999px;border:0;background:var(--fill);color:var(--muted);cursor:pointer' }, h('span', { text: txt, 'translate': 'no' }));
+          if (e) c.addEventListener('click', function () { show(e, e.other ? null : e.name); }); return c;
+        };
+        outEu.slice(0, 8).forEach(function (e) { chips.appendChild(chip(e.name + ' ' + fmtN(e.bottles), e)); });
+        var rest = outEu.slice(8).reduce(function (s, e) { return s + e.bottles; }, 0); if (rest) chips.appendChild(chip('+' + fmtN(rest), null));
+        if (g.none) { var nb = list.filter(function (r) { return !MAPCTRY[mapCountryKey(r.country === 'Unknown' ? '' : r.country)] && !MAPREG[fold(r.region === 'Unknown' ? '' : r.region).trim()]; }).reduce(function (s, r) { return s + r.qty; }, 0); chips.appendChild(h('span', { 'class': 'sm' }, 'No region set', ' ' + fmtN(nb))); }
+        body.appendChild(chips);
+      }
+      det.textContent = 'Tap a bubble for details.';
+    }
+    return card('Where your wines come from', null, h('div', {}, h('div', { style: 'margin-bottom:8px' }, seg), body, det), true);
+  }
+
   function openStats() {
     var list = (st.scope === 'filtered' ? sub(stock()) : rows).filter(function (r) { return r.qty > 0; });
     var m = METRICS[st.metric], val = m[1], fmt = m[2];
@@ -2766,6 +2921,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     var grid = h('div', { 'class': 'charts' });
     body.appendChild(grid);
     var unit = ' (' + m[0].toLowerCase() + ')';
+    if (regionMapOn()) grid.appendChild(mapCard(list, val, fmt, m, card, paint));
     grid.appendChild(card('By region', m[0] + ' per region, top 12', barList(group(list, function (r) { return r.region === 'Unknown' ? null : r.region; }, val, 12), fmt)));
     grid.appendChild(card('By country', m[0] + ' per country', barList(group(list, function (r) { return r.country === 'Unknown' ? null : r.country; }, val, 10), fmt, 'var(--chart-2)')));
     if (placesOn() && places.length) {
