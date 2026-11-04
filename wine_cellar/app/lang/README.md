@@ -1,7 +1,7 @@
 # Adding a language to Wine Cellar
 
 Each language is one JSON file in this folder, named with its language code (`sv.json`, `de.json`, `fr.json`, `pt-BR.json`).
-There is no build step: drop the file in, restart the add-on, and the language shows up in **Settings → On this device → Language**.
+There is no build step: drop the file in, restart the app, and the language shows up in **Settings → On this device → Language**.
 The page also picks it automatically when your browser's language matches.
 
 ## How to add one

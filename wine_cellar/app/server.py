@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Wine Cellar add-on backend.
+"""Wine Cellar app backend.
 
 Small JSON API + static page. Stores wines and a check-in log in Postgres
-(the existing Postgres add-on). Standard library only, plus pg8000 for Postgres.
+(the existing Postgres app). Standard library only, plus pg8000 for Postgres.
 Set DB_TYPE=sqlite (and SQLITE_PATH) to run against SQLite for local tests.
 """
 import base64
@@ -27,7 +27,7 @@ import drink  # noqa: E402
 import mqtt  # noqa: E402
 import pairing  # noqa: E402
 
-VERSION = "0.19.9"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
+VERSION = "0.19.10"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
 
 DB_TYPE = os.environ.get("DB_TYPE", "postgres")
 PORT = int(os.environ.get("PORT", "8099"))
@@ -35,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(HERE, "static")
 LANG_DIR = os.path.join(HERE, "lang")
 LANG_CODE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$")
-# Home Assistant ingress reaches add-ons from the Supervisor proxy only.
+# Home Assistant ingress reaches apps from the Supervisor proxy only.
 ALLOWED_IPS = {"172.30.32.2", "127.0.0.1", "::1"}
 ALLOW_ANY = os.environ.get("ALLOW_ANY", "") == "1"
 MAX_BODY = 8 * 1024 * 1024
@@ -48,7 +48,7 @@ AUTO_PRICES = os.environ.get("AUTO_PRICES", "1") != "0"
 SB_URL = os.environ.get("SB_URL", "https://raw.githubusercontent.com/AlexGustafsson/systembolaget-api-data/main/data/assortment.json")
 SB_MAX = 120 * 1024 * 1024
 EUR_SEK = float(os.environ.get("EUR_SEK", "11") or 11)
-USER_AGENT = "WineCellarHomeAssistant/0.2 (personal home cellar; local add-on)"
+USER_AGENT = "WineCellarHomeAssistant/0.2 (personal home cellar; local app)"
 # Optional: read a label photo with Google's Gemini (free tier with your own key). Off unless a key is set.
 LABEL_KEY = os.environ.get("LABEL_AI_KEY", "").strip()
 LABEL_MODEL = re.sub(r"[^A-Za-z0-9._-]", "", os.environ.get("LABEL_AI_MODEL", "").strip())  # empty: pick the newest Flash model automatically
@@ -1630,7 +1630,7 @@ def send_drink_alert(test=False):
 
 
 def local_now():
-    """The time in the Home Assistant time zone. The add-on container itself usually runs in UTC."""
+    """The time in the Home Assistant time zone. The app container itself usually runs in UTC."""
     if time.time() - _tz_cache["t"] > 3600:
         try:
             name = _ha_get("/config").get("time_zone")
@@ -1686,7 +1686,7 @@ SENSOR_LISTS = {"drink_soon": "soonWines", "past_peak": "pastWines"}
 STATE_TOPIC = "wine_cellar/state"
 LIST_TOPIC = "wine_cellar/list/%s"
 DISCOVERY_TOPIC = "homeassistant/sensor/wine_cellar/%s/config"
-NO_BROKER = ("No MQTT broker was found. Install the Mosquitto broker add-on and add the MQTT integration in Home Assistant, then restart Wine Cellar.")
+NO_BROKER = ("No MQTT broker was found. Install the Mosquitto broker app and add the MQTT integration in Home Assistant, then restart Wine Cellar.")
 _sensors = {"hash": "", "sent": False, "unit": "", "last": None, "error": ""}
 _sensors_lock = threading.Lock()
 
@@ -1728,7 +1728,7 @@ def cellar_numbers():
 
 
 def mqtt_broker():
-    """Where the MQTT broker is. Home Assistant tells the add-on through the Supervisor (config.yaml asks for the mqtt service)."""
+    """Where the MQTT broker is. Home Assistant tells the app through the Supervisor (config.yaml asks for the mqtt service)."""
     if MQTT_HOST:
         return {"host": MQTT_HOST, "port": MQTT_PORT, "user": MQTT_USER, "password": MQTT_PASSWORD, "ssl": False}
     if not HA_TOKEN:
@@ -1745,7 +1745,7 @@ def mqtt_broker():
 
 
 def _sensor_discovery(unit):
-    dev = {"identifiers": ["wine_cellar"], "name": "Wine Cellar", "manufacturer": "Wine Cellar add-on", "model": "Cellar", "sw_version": VERSION}
+    dev = {"identifiers": ["wine_cellar"], "name": "Wine Cellar", "manufacturer": "Wine Cellar app", "model": "Cellar", "sw_version": VERSION}
     msgs = []
     for key, name, icon, u in HA_SENSORS:
         cfg = {"name": name, "unique_id": "wine_cellar_" + key, "state_topic": STATE_TOPIC, "value_template": "{{ value_json.%s }}" % key,
@@ -1931,7 +1931,7 @@ def _restored_settings(saved):
 
 
 def restore_backup(raw, confirm=""):
-    """Replace everything in the cellar with a full copy made by this add-on. All or nothing."""
+    """Replace everything in the cellar with a full copy made by this app. All or nothing."""
     if confirm != "replace":
         raise ApiError(400, "Restoring replaces everything in the cellar. Confirm to go on.")
     try:
@@ -2662,7 +2662,7 @@ def clean_label(d):
     return out
 
 
-_label_model = [""]  # a model found automatically, kept until the add-on restarts
+_label_model = [""]  # a model found automatically, kept until the app restarts
 
 
 def _gemini(url, body=None):
@@ -2708,7 +2708,7 @@ def last_failed(last):
 
 def read_label(blob):
     if not LABEL_KEY:
-        raise ApiError(503, "Reading labels with Gemini is not set up. Add a Gemini API key in the add-on options.")
+        raise ApiError(503, "Reading labels with Gemini is not set up. Add a Gemini API key in the app options.")
     mime = sniff(blob or b"")
     if not mime:
         raise ApiError(400, "That is not a picture")
@@ -2752,14 +2752,14 @@ def read_label(blob):
                 if e.code == 429:
                     raise ApiError(429, "Gemini's free limit was reached. Try again in a minute, or tomorrow if it keeps happening.")
                 if e.code in (400, 401, 403):
-                    raise ApiError(502, "Gemini did not accept the request (HTTP %d). Check the API key in the add-on options." % e.code)
+                    raise ApiError(502, "Gemini did not accept the request (HTTP %d). Check the API key in the app options." % e.code)
                 raise ApiError(502, "Gemini had a problem (HTTP %d). Try again later." % e.code)
             except (urllib.error.URLError, OSError, ValueError) as e:
                 log("Label reading: could not reach Gemini: %s" % type(e).__name__)
                 raise ApiError(502, "Could not reach Gemini. Check the internet connection of Home Assistant.")
         if raw is None:
             if last and last[0] == 404:
-                raise ApiError(502, "Gemini does not offer a usable model to this key. Check the API key in the add-on options.")
+                raise ApiError(502, "Gemini does not offer a usable model to this key. Check the API key in the app options.")
             raise ApiError(503, "Gemini is busy right now (high demand at Google). Try again in a minute.")
     try:
         data = json.loads(raw.decode("utf-8"))
@@ -2956,7 +2956,7 @@ def clean_label(d):
     return out
 
 
-_label_model = [""]  # a model found automatically, kept until the add-on restarts
+_label_model = [""]  # a model found automatically, kept until the app restarts
 
 
 def _gemini(url, body=None):
@@ -2990,7 +2990,7 @@ def newest_flash_model():
 
 def read_label(blob):
     if not LABEL_KEY:
-        raise ApiError(503, "Reading labels with Gemini is not set up. Add a Gemini API key in the add-on options.")
+        raise ApiError(503, "Reading labels with Gemini is not set up. Add a Gemini API key in the app options.")
     mime = sniff(blob or b"")
     if not mime:
         raise ApiError(400, "That is not a picture")
@@ -3001,7 +3001,7 @@ def read_label(blob):
     with _label_lock:  # one photo at a time keeps us inside the free per-minute limit
         model = _label_model[0] or LABEL_MODEL or newest_flash_model()
         if not model:
-            raise ApiError(502, "Could not find a Gemini model for this key. Check the API key in the add-on options.")
+            raise ApiError(502, "Could not find a Gemini model for this key. Check the API key in the app options.")
         raw = None
         for attempt in (1, 2):
             try:
@@ -3025,9 +3025,9 @@ def read_label(blob):
                 if e.code == 429:
                     raise ApiError(429, "Gemini's free limit was reached. Try again in a minute, or tomorrow if it keeps happening.")
                 if e.code == 404:
-                    raise ApiError(502, "Gemini does not offer the model %s to this key. Clear the Gemini model option so the add-on picks a current one." % model)
+                    raise ApiError(502, "Gemini does not offer the model %s to this key. Clear the Gemini model option so the app picks a current one." % model)
                 if e.code in (400, 401, 403):
-                    raise ApiError(502, "Gemini did not accept the request (HTTP %d). Check the API key in the add-on options." % e.code)
+                    raise ApiError(502, "Gemini did not accept the request (HTTP %d). Check the API key in the app options." % e.code)
                 raise ApiError(502, "Gemini had a problem (HTTP %d). Try again later." % e.code)
             except (urllib.error.URLError, OSError, ValueError) as e:
                 log("Label reading: could not reach Gemini: %s" % type(e).__name__)
@@ -3183,7 +3183,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["climate", "test"] and method == "POST":
             cs = climate_settings()
             try:
-                send_notification("Wine cellar: test", "This is a test message from the Wine Cellar add-on.", cs["notifyService"], "wine_cellar_test")
+                send_notification("Wine cellar: test", "This is a test message from the Wine Cellar app.", cs["notifyService"], "wine_cellar_test")
             except Exception:
                 raise ApiError(502, "Home Assistant did not accept the message. Check the notification service name.")
             return self._send(200, {"sent": True})
@@ -3286,7 +3286,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "Not found")
 
     def _vendor(self, rel):
-        """Files the add-on downloaded at build time (the label reader). Nothing else is served."""
+        """Files the app downloaded at build time (the label reader). Nothing else is served."""
         root = os.path.realpath(os.path.join(STATIC_DIR, "vendor"))
         path = os.path.realpath(os.path.join(root, *rel))
         if not path.startswith(root + os.sep) or not os.path.isfile(path):
@@ -3303,7 +3303,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(e.status, {"error": e.message})
         except Exception as e:  # never leak details (could include connection info)
             log("Unhandled error:", type(e).__name__, str(e)[:200])
-            self._send(500, {"error": "Something went wrong. Check the add-on log."})
+            self._send(500, {"error": "Something went wrong. Check the app log."})
 
     def do_GET(self):
         self._handle("GET")
@@ -3331,7 +3331,7 @@ def main():
             db.conn = None
             time.sleep(2)
     else:
-        log("Could not reach the database. Check the add-on options (host, name, user, password).")
+        log("Could not reach the database. Check the app options (host, name, user, password).")
     threading.Thread(target=image_worker, daemon=True).start()
     threading.Thread(target=price_worker, daemon=True).start()
     threading.Thread(target=climate_worker, daemon=True).start()

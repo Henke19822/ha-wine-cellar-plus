@@ -6,7 +6,7 @@ configuration:
       https://aistudio.google.com/apikey. Lämna tomt för att ha det avstängt. När det är på skickas etikettfotot till Google.
   label_ai_model:
     name: Gemini-modell
-    description: Lämna tomt. Tillägget hittar då den nyaste Gemini Flash-modellen som din nyckel kan använda och byter själv när Google drar tillbaka en. Fyll bara i om du vill tvinga en viss modell.
+    description: Lämna tomt. Appen hittar då den nyaste Gemini Flash-modellen som din nyckel kan använda och byter själv när Google drar tillbaka en. Fyll bara i om du vill tvinga en viss modell.
   auto_images:
     name: Sök bilder online
     description: Fråga Open Food Facts (en gratis, öppen databas) efter en bild på varje vin i lager.

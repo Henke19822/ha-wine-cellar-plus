@@ -1,7 +1,7 @@
 """A very small MQTT 3.1.1 publisher, standard library only.
 
 It opens a connection, sends a list of messages (QoS 0), asks the broker to answer a ping so it is sure
-the broker has taken everything, and closes again. That is all the add-on needs to tell Home Assistant
+the broker has taken everything, and closes again. That is all the app needs to tell Home Assistant
 about the cellar. It never subscribes and never keeps a connection open.
 """
 import socket

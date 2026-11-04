@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""API tests for the Wine Cellar add-on. Runs the real server on a temporary SQLite file.
+"""API tests for the Wine Cellar app. Runs the real server on a temporary SQLite file.
 
     python3 test_api.py
 
@@ -495,14 +495,14 @@ try:
     check("temperature is read and in range", c["temp"]["value"] == 13.5 and c["temp"]["status"] == "ok" and c["temp"]["unit"] == "\u00b0C", c["temp"])
     check("humidity too dry is flagged", c["humidity"]["value"] == 48 and c["humidity"]["status"] == "low", c["humidity"])
     check("24 hour range and series come from history", c["temp"]["min24"] == 12.0 and c["temp"]["max24"] == 14.2 and len(c["temp"]["series"]) == 3 and c["humidity"]["max24"] == 50, c["temp"])
-    check("add-on sends its token to Home Assistant", set(SEEN_AUTH) == {"Bearer test-token"}, set(SEEN_AUTH))
+    check("app sends its token to Home Assistant", set(SEEN_AUTH) == {"Bearer test-token"}, set(SEEN_AUTH))
 
     # ---- climate menu: sensor picker, settings, alarm
     s, sn = call("GET", "/api/climate/sensors")
     check("sensor picker lists temperature and humidity sensors", s == 200 and [x["entity"] for x in sn["temperature"]] == ["sensor.cellar_temp", "sensor.garage_temp"] and [x["entity"] for x in sn["humidity"]] == ["sensor.cellar_humidity"], sn)
     check("other numeric sensors are offered, lights are not", [x["entity"] for x in sn["other"]] == ["sensor.power"], sn["other"])
     s, cs = call("GET", "/api/climate/settings")
-    check("settings start from the add-on options", cs["tempEntity"] == "sensor.cellar_temp" and cs["notify"] is False and cs["show"] is True, cs)
+    check("settings start from the app options", cs["tempEntity"] == "sensor.cellar_temp" and cs["notify"] is False and cs["show"] is True, cs)
     s, e = call("PUT", "/api/climate/settings", {"tempEntity": "not a sensor"})
     check("bad sensor name refused", s == 400, e)
     s, e = call("PUT", "/api/climate/settings", {"tempMin": 20, "tempMax": 10})
@@ -692,7 +692,7 @@ try:
 
     # ---- full copy, with pictures, and restore
     bk = call("GET", "/api/backup.json")[1]
-    check("the full copy carries version, settings and drink alert settings", bk["version"] == "0.19.9" and bk["picturesIncluded"] is True and bk["settings"]["alerts"]["weekday"] == 2, (bk.get("version"), bk.get("settings")))
+    check("the full copy carries version, settings and drink alert settings", bk["version"] == "0.19.10" and bk["picturesIncluded"] is True and bk["settings"]["alerts"]["weekday"] == 2, (bk.get("version"), bk.get("settings")))
     withpic = [w for w in bk["wines"] if w.get("pictureData")]
     check("pictures travel inside the full copy", len(withpic) >= 1 and withpic[0].get("pictureMime"), len(withpic))
     small = call("GET", "/api/backup.json?pictures=0")[1]

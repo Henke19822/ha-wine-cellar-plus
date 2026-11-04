@@ -92,4 +92,4 @@ with zipfile.ZipFile("my-pictures.zip", "w") as z:
 
 ## 7. Tools that make such a zip
 
-The app does not need any particular tool. The separate project [Picture finder for HA Wine Cellar](https://github.com/niklasschwarz-sketch/Picture-finder-for-Ha-Wine-Cellar) runs on your own computer and builds a zip in this format from an image-search service. It is optional, and it is not part of this repository or the add-on.
+The app does not need any particular tool. The separate project [Picture finder for HA Wine Cellar](https://github.com/niklasschwarz-sketch/Picture-finder-for-Ha-Wine-Cellar) runs on your own computer and builds a zip in this format from an image-search service. It is optional, and it is not part of this repository or the app.

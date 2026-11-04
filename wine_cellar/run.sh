@@ -1,5 +1,5 @@
 #!/usr/bin/with-contenv bashio
-# The cellar lives in one file inside the add-on (/data), which Home Assistant backups include.
+# The cellar lives in one file inside the app (/data), which Home Assistant backups include.
 export PORT=8099
 export DB_TYPE=sqlite
 export SQLITE_PATH=/data/winecellar.db

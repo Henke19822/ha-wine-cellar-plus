@@ -1,7 +1,7 @@
 #!/bin/sh
-# Developer helper: copies the newest Wine Cellar from GitHub into your Home Assistant's local add-ons folder and updates it.
-# Normal users do not need it: add the repository in the add-on store instead (see the README).
-# Run it in the "Terminal & SSH" add-on:   sh update-wine-cellar.sh
+# Developer helper: copies the newest Wine Cellar from GitHub into your Home Assistant's local apps folder and updates it.
+# Normal users do not need it: add the repository in the app store instead (see the README).
+# Run it in the "Terminal & SSH" app:   sh update-wine-cellar.sh
 # It works without a token while the repository is public. For a private copy, run it with REQUIRE_TOKEN=1: it asks once for a
 # read-only GitHub token and remembers it. A BRANCH=name prefix picks another branch.
 set -e
@@ -12,7 +12,7 @@ TOKEN_FILE="${TOKEN_FILE:-/root/.wine_cellar_token}"
 URL="${WC_URL:-https://api.github.com/repos/$REPO/tarball/$BRANCH}"
 
 D=/local_apps; [ -d "$D" ] || D=/addons
-[ -d "$D" ] || { echo "Could not find the local add-ons folder (/local_apps)."; exit 1; }
+[ -d "$D" ] || { echo "Could not find the local apps folder (/local_apps)."; exit 1; }
 
 TOKEN=""
 [ -f "$TOKEN_FILE" ] && TOKEN="$(cat "$TOKEN_FILE")"
@@ -61,10 +61,10 @@ echo "Copied version $NEWV into $D/wine_cellar"
 if command -v ha >/dev/null 2>&1; then
   ha addons reload >/dev/null 2>&1 || true
   if [ "$OLDV" = "$NEWV" ]; then
-    echo "Same version number, rebuilding the add-on..."; ha addons rebuild "$SLUG" || echo "Rebuild it in Settings > Add-ons > Wine Cellar."
+    echo "Same version number, rebuilding the app..."; ha addons rebuild "$SLUG" || echo "Rebuild it in Settings > Apps > Wine Cellar."
   else
-    echo "Updating the add-on (it restarts)..."; ha addons update "$SLUG" || echo "Press Update on Wine Cellar in Settings > Add-ons (use the three dots > Check for updates first)."
+    echo "Updating the app (it restarts)..."; ha addons update "$SLUG" || echo "Press Update on Wine Cellar in Settings > Apps (use the three dots > Check for updates first)."
   fi
 else
-  echo "Now open Settings > Add-ons > Add-on store > three dots > Check for updates, then Wine Cellar > Update."
+  echo "Now open Settings > Apps > Install app > three dots > Check for updates, then Wine Cellar > Update."
 fi

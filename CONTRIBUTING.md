@@ -3,7 +3,7 @@
 Thanks for helping. Bug reports, ideas and translations are all welcome.
 
 ## Report a bug or suggest something
-Open an issue and pick the template. For bugs, the add-on version, your device and the add-on log (Settings → Add-ons → Wine Cellar → Log) make it much faster to fix.
+Open an issue and pick the template. For bugs, the app version, your device and the app log (Settings → Apps → Wine Cellar → Log) make it much faster to fix.
 
 ## Add or improve a language
 A language is one JSON file. Copy `wine_cellar/app/lang/en.json`, translate the values and open a pull request. The guide is in [`wine_cellar/app/lang/README.md`](wine_cellar/app/lang/README.md). A partial translation is fine.

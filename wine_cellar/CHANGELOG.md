@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.19.10
+- **"Add-on" is now "app" everywhere,** to match what Home Assistant calls them today (Settings → Apps). The install steps, the in-app messages and the Swedish texts all use the new name. The README mentions the old name once, for people on older Home Assistant versions.
+
 ## 0.19.9
 - **Searching for a storage place now finds the wines that are there right now.** Before, the search box only knew the old shelf text a wine had when places were first set up, so a wine you moved or added to a place later could not be found by the place's name, and the place looked empty. The search now looks at where each bottle is kept today (place names and shelf notes).
 

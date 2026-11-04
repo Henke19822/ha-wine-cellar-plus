@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Download the on-device text reader (Tesseract.js) and barcode reader (ZXing) while the add-on image is built.
+"""Download the on-device text reader (Tesseract.js) and barcode reader (ZXing) while the app image is built.
 
-Everything is stored inside the add-on and served from it, so reading a label photo
+Everything is stored inside the app and served from it, so reading a label photo
 happens in your own browser and nothing is sent anywhere when you use it. If any
-download fails the feature is simply left out: the add-on works without it.
+download fails the feature is simply left out: the app works without it.
 """
 import json
 import os
@@ -53,7 +53,7 @@ def main():
         for name in ("tesseract.min.js", "worker.min.js", "core", "lang"):
             path = os.path.join(OUT, name)
             shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else (os.path.exists(path) and os.remove(path))
-        print("Label reader not installed (%s). The add-on works without it." % e)
+        print("Label reader not installed (%s). The app works without it." % e)
     try:
         get(CDN + ZXING[0], os.path.join(OUT, ZXING[1]))
         ready["barcode"] = True
