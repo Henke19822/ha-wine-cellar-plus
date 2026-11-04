@@ -1,5 +1,5 @@
 name: Wine Cellar
-version: "0.19.12"
+version: "0.19.13"
 slug: wine_cellar
 description: Your wine cellar in Home Assistant. Bottles, barcode scanning and labels, pictures, food pairing, cellar climate, wine list, stats and export. Works out of the box, no database to set up.
 url: https://github.com/niklasschwarz-sketch/ha-wine-cellar
@@ -22,9 +22,15 @@ options:
   eur_sek_rate: 11.0
   label_ai_key: ""
   label_ai_model: ""
+  label_ai_provider: gemini
+  claude_api_key: ""
+  claude_model: ""
 schema:
   auto_images: bool?
   systembolaget_prices: bool?
   eur_sek_rate: float?
   label_ai_key: password?
   label_ai_model: str?
+  label_ai_provider: list(gemini|claude)?
+  claude_api_key: password?
+  claude_model: str?

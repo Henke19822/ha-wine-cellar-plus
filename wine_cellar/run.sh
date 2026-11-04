@@ -9,4 +9,7 @@ if bashio::config.false 'systembolaget_prices'; then export AUTO_PRICES=0; else 
 if bashio::config.has_value 'eur_sek_rate'; then export EUR_SEK="$(bashio::config 'eur_sek_rate')"; fi
 if bashio::config.has_value 'label_ai_key'; then export LABEL_AI_KEY="$(bashio::config 'label_ai_key')"; fi
 if bashio::config.has_value 'label_ai_model'; then export LABEL_AI_MODEL="$(bashio::config 'label_ai_model')"; fi
+if bashio::config.has_value 'label_ai_provider'; then export LABEL_AI_PROVIDER="$(bashio::config 'label_ai_provider')"; fi
+if bashio::config.has_value 'claude_api_key'; then export CLAUDE_API_KEY="$(bashio::config 'claude_api_key')"; fi
+if bashio::config.has_value 'claude_model'; then export CLAUDE_MODEL="$(bashio::config 'claude_model')"; fi
 exec python3 /app/server.py

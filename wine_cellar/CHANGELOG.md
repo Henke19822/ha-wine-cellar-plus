@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.13
+- **Search forgives small typos and accents,** so "Leovile Baton" finds Château Léoville Barton.
+- **Claude can read label photos too.** Pick it under *Label reader* in the app's Configuration tab and add your own key. Gemini keeps working as before, and nothing is sent unless a key is filled in.
+- Small improvements.
+
 ## 0.19.12
 - **Restoring a big full copy now works.** The file is sent in small pieces, so Home Assistant no longer refuses large copies with "Error 413".
 

@@ -7,6 +7,18 @@ configuration:
   label_ai_model:
     name: Gemini-modell
     description: Lämna tomt. Appen hittar då den nyaste Gemini Flash-modellen som din nyckel kan använda och byter själv när Google drar tillbaka en. Fyll bara i om du vill tvinga en viss modell.
+  label_ai_provider:
+    name: Etikettläsare
+    description: >-
+      Vilken tjänst som läser etikettfoton när du lägger till ett vin. Gemini har en gratisnivå, Claude kostar per användning. Bara den du väljer får fotot, och bara om dess nyckel är ifylld.
+  claude_api_key:
+    name: Claude API-nyckel (valfritt)
+    description: >-
+      Läser etikettfoton med Claude från Anthropic. Klistra in din egen nyckel från https://console.anthropic.com. Lämna tomt för att ha det avstängt. När den är på och Claude är vald läsare skickas etikettfotot till Anthropic.
+  claude_model:
+    name: Claude-modell
+    description: >-
+      Lämna tomt för att använda standard (en liten, snabb modell). Fyll bara i om du vill tvinga en viss modell.
   auto_images:
     name: Sök bilder online
     description: Fråga Open Food Facts (en gratis, öppen databas) efter en bild på varje vin i lager.

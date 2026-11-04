@@ -7,6 +7,18 @@ configuration:
   label_ai_model:
     name: Gemini model
     description: Leave empty. The app then finds the newest Gemini Flash model your key can use, and switches by itself when Google retires one. Only fill this in to force a specific model.
+  label_ai_provider:
+    name: Label reader
+    description: >-
+      Which service reads label photos when you add a wine. Gemini has a free tier; Claude is paid per use. Only the one you pick gets the photo, and only if its key is filled in.
+  claude_api_key:
+    name: Claude API key (optional)
+    description: >-
+      Reads wine label photos with Claude from Anthropic. Paste your own key from https://console.anthropic.com. Leave empty to keep this off. When it is on and Claude is the chosen reader, the label photo is sent to Anthropic.
+  claude_model:
+    name: Claude model
+    description: >-
+      Leave empty to use the default (a small, fast model). Only fill this in to force a specific model.
   auto_images:
     name: Look up pictures online
     description: Ask Open Food Facts (a free, open database) for a picture of each wine in stock.
