@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.19.9
+- **Searching for a storage place now finds the wines that are there right now.** Before, the search box only knew the old shelf text a wine had when places were first set up, so a wine you moved or added to a place later could not be found by the place's name, and the place looked empty. The search now looks at where each bottle is kept today (place names and shelf notes).
+
 ## 0.19.8
 - **Printing the wine list or the labels no longer stops after four pages.** Before, the printout was cut off and the first wines were missing when the list was long. The whole list now prints, however many pages it needs. Bottle labels are fixed the same way.
 - **Everyone in the household can open Cellar, not only administrators.** The sidebar entry is now shown to all Home Assistant users. Anyone who can open it can add, change and remove wines, so it suits a household. After updating, reload the Home Assistant page; if the entry does not show up, restart the add-on once.
