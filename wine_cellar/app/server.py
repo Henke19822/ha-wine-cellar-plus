@@ -27,7 +27,7 @@ import drink  # noqa: E402
 import mqtt  # noqa: E402
 import pairing  # noqa: E402
 
-VERSION = "0.19.13"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
+VERSION = "0.19.14"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
 
 DB_TYPE = os.environ.get("DB_TYPE", "postgres")
 PORT = int(os.environ.get("PORT", "8099"))
@@ -2747,7 +2747,6 @@ def read_label_claude(blob):
     body = {
         "model": CLAUDE_MODEL,
         "max_tokens": 600,
-        "temperature": 0,
         "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(blob).decode("ascii")}},
             {"type": "text", "text": LABEL_PROMPT},

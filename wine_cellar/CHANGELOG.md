@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.19.14
+- **Fixed reading labels with Claude** (the newer models refuse a setting the app sent).
+
 ## 0.19.13
 - **Search forgives small typos and accents,** so "Leovile Baton" finds Château Léoville Barton.
 - **Claude can read label photos too.** Pick it under *Label reader* in the app's Configuration tab and add your own key. Gemini keeps working as before, and nothing is sent unless a key is filled in.
