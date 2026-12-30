@@ -36,7 +36,7 @@ import secrets
 PLUS = os.environ.get("WINE_CELLAR_PLUS", "0") == "1"
 MQTT_PREFIX = "wine_cellar_plus" if PLUS else "wine_cellar"
 
-VERSION = "0.1.2"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
+VERSION = "0.1.3"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
 
 DB_TYPE = os.environ.get("DB_TYPE", "postgres")
 PORT = int(os.environ.get("PORT", "8099"))
@@ -375,6 +375,11 @@ class DB:
                     raise
         self.run("CREATE TABLE IF NOT EXISTS wc_plus_catalog (k TEXT PRIMARY KEY, payload TEXT NOT NULL)")
         self.run("CREATE TABLE IF NOT EXISTS wc_plus_lookup_cache (k TEXT PRIMARY KEY, stamp INTEGER NOT NULL, payload TEXT NOT NULL)")
+        # Retry old negative free-image results once after the matching upgrade;
+        # never touch actual images or explicitly removed photos.
+        if PLUS and not self.run("SELECT k FROM wc_meta WHERE k = 'plus_image_retry_v013'",fetch="one"):
+            self.run("DELETE FROM wc_images WHERE source = 'none' AND data IS NULL")
+            self.run("INSERT INTO wc_meta (k,v) VALUES ('plus_image_retry_v013','1')")
         self.drop_old_racks()
         make_views()
 
@@ -2664,6 +2669,10 @@ def pick_product(w, products):
         if not name_fits(w, hay):
             continue
         if PLUS:
+            # Do not silently use a bag-in-box or multipack as a bottle picture.
+            package = (p.get("product_name") or "") + " " + str(p.get("quantity") or "")
+            if re.search(r"\b(?:bag[- ]in[- ]box|bib|box|kartong|case|[2-9]\s*[x×]\s*\d)",package,re.I):
+                continue
             required = set(tokens(w.get("wine"))) - set(ptoks_all) - STOP - GENERIC
             required = {t for t in required if not t.isdigit()}
             if required and not required <= hay:
@@ -2677,8 +2686,8 @@ def pick_product(w, products):
         if vint and str(vint) in years:
             score += 3
         elif vint and years:
-            if PLUS:
-                continue
+            # Photos are illustrative; prefer the matching year but allow the
+            # same cuvée/bottle from another year. No wine metadata is changed.
             score -= 1
         if best is None or score > best[0]:
             best = (score, p, img)
@@ -2716,12 +2725,47 @@ def save_image(wid, data, source, url=None, credit=None):
     )
 
 
+def reuse_product_picture(w):
+    """Reuse an existing presentation image for the identical wine and format."""
+    mine = plus_lookup.normalize(w,"cellar")
+    if not mine or not mine.get("volume") or plus_lookup.folded(mine["name"]) == plus_lookup.folded(mine["producer"]):
+        return False
+    identity = _wine_image_identity(w)
+    with db.lock:
+        current = db.run("SELECT source FROM wc_images WHERE wine_id = ?",(w["id"],),fetch="one")
+        if current and current["source"] != "none":
+            return False
+        candidates = db.run("SELECT w.*,i.source AS image_source FROM wc_wines w JOIN wc_images i ON i.wine_id=w.id "
+                            "WHERE w.id <> ? AND i.data IS NOT NULL AND i.source IN ('upload','web') ORDER BY i.checked_at DESC",
+                            (w["id"],),fetch="all")
+        for c in candidates:
+            other = plus_lookup.normalize(c,"cellar")
+            if not other or not other.get("volume") or other["volume"] != mine["volume"]:
+                continue
+            if (plus_lookup.folded(other["producer"]) != plus_lookup.folded(mine["producer"]) or
+                plus_lookup.folded(other["name"]) != plus_lookup.folded(mine["name"]) or
+                other["color"] != mine["color"] or other["style"] != mine["style"] or
+                (other.get("appellation") and mine.get("appellation") and
+                 plus_lookup.folded(other["appellation"]) != plus_lookup.folded(mine["appellation"]))):
+                continue
+            pic = db.run("SELECT data,source,source_url,credit FROM wc_images WHERE wine_id = ?",(c["id"],),fetch="one")
+            if not pic or not pic["data"] or not sniff(bytes(pic["data"])):
+                continue
+            if _wine_image_identity(get_wine(w["id"])) != identity:
+                return False
+            save_image(w["id"], bytes(pic["data"]), pic["source"], pic["source_url"], pic["credit"])
+            return True
+    return False
+
+
 def find_picture(wid, force=False):
     """Look the wine up online. Returns True if a picture was saved. Raises NetError when the source is unreachable."""
     w = get_wine(wid)
     cur = db.run("SELECT source FROM wc_images WHERE wine_id = ?", (wid,), fetch="one")
     if cur and not force and cur["source"] in ("upload", "web", "removed"):
         return False
+    if PLUS and not force and reuse_product_picture(w):
+        return True
     hit = None
     if PLUS and w.get("ean"):
         result = product_query("/api/v2/product/%s.json?fields=%s,quantity" % (w["ean"], FIELDS))
@@ -2748,6 +2792,8 @@ def find_picture(wid, force=False):
                 return False
         if PLUS and not db.run("SELECT id FROM wc_wines WHERE id = ?", (wid,), fetch="one"):
             return False
+        if PLUS and _wine_image_identity(get_wine(wid)) != _wine_image_identity(w):
+            return False
         save_image(wid, data, "web", IMG_API + "/product/" + quote(str(p.get("code") or "")), "Open Food Facts (CC BY-SA)")
     return True
 
@@ -2767,7 +2813,7 @@ def suggest_product_images(wid):
         raise ApiError(404, "Not found")
     w = get_wine(wid)
     try:
-        results = plus_lookup.image_search(w)
+        search = plus_lookup.image_search(w)
     except plus_lookup.LookupError as e:
         raise ApiError(502, str(e))
     identity = _wine_image_identity(w)
@@ -2777,13 +2823,14 @@ def suggest_product_images(wid):
         for token in list(_image_candidates):
             if _image_candidates[token]["expires"] <= stamp:
                 del _image_candidates[token]
-        for r in results:
+        for r in search["images"]:
             token = secrets.token_urlsafe(24)
             _image_candidates[token] = {"wid":wid,"identity":identity,"expires":stamp+3600,**r}
             out.append({"token":token,"sourceUrl":r["sourceUrl"],"caption":r["caption"]})
         while len(_image_candidates) > 25:
             del _image_candidates[next(iter(_image_candidates))]
-    return {"images":out, "requiresConfirmation":True}
+    return {"images":out, "requiresConfirmation":True, "diagnostics":search["diagnostics"],
+            "sourcePages":search["sourcePages"], "cached":search.get("cached",False)}
 
 
 def product_image_candidate(wid, token):
@@ -2796,11 +2843,16 @@ def product_image_candidate(wid, token):
             raise ApiError(404, "Image suggestion expired or the wine has changed. Search again.")
         if "data" in candidate:
             return candidate
-        url = candidate["imageUrl"]
-    try:
-        data, mime = plus_images.download(url)
-    except plus_images.ImageError as e:
-        raise ApiError(502, str(e))
+        urls = list(dict.fromkeys(u for u in (candidate["imageUrl"],candidate.get("thumbnailUrl")) if u))
+    last_error = "Preview unavailable"
+    for url in urls:
+        try:
+            data, mime = plus_images.download(url)
+            break
+        except plus_images.ImageError as e:
+            last_error = str(e)
+    else:
+        raise ApiError(502, last_error)
     with _image_candidates_lock:
         if _image_candidates.get(token) is not candidate:
             raise ApiError(404, "Image suggestion expired. Search again.")

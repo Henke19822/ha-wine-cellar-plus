@@ -1,11 +1,11 @@
 # Wine Cellar Plus for Home Assistant
 
-**Preview 0.1.2** — an independently maintained fork of [Niklas Schwarz's Wine Cellar](https://github.com/niklasschwarz-sketch/ha-wine-cellar), licensed under Apache-2.0. The original interface and stock functionality remain the foundation.
+**Preview 0.1.3** — an independently maintained fork of [Niklas Schwarz's Wine Cellar](https://github.com/niklasschwarz-sketch/ha-wine-cellar), licensed under Apache-2.0. The original interface and stock functionality remain the foundation.
 
 ### What's new
 - Identify wines by name, barcode, label photo or Systembolaget link. Choose between candidate vintages and formats; no search silently adds wine.
 - Optional OpenAI label reading and source-linked web search; local catalogue import for permitted data.
-- Identification photos are temporary and separate from the product image. Automatic images use Open Food Facts; optional paid product-image search with preview/source, or upload a picture you have permission to use.
+- Identification photos are temporary and separate from the product image. Automatic images use Open Food Facts or reuse an existing same-wine/same-format photo. Optional paid product-image search offers representative photos (another vintage is allowed), with preview/source and diagnostics. Upload a picture you have permission to use.
 - Five default fridge locations: Displayhylla (6 hard limit), Hylla 2–5 (20+ suggested, no hard limit). Move or swap bottles; swaps are atomic.
 - Source-linked published 100-point critic scores and explicit drinking windows (when available for the exact vintage); optional assessment search for a saved wine.
 - Open/remove any stocked bottle, with shelf choice and optional tasting notes; in-app statistics for colour, grape and origin.

@@ -888,6 +888,21 @@
   "Assessment expired. Search again.": "Förslaget har gått ut. Sök igen.",
   "The wine has changed. Search again.": "Vinet har ändrats. Sök igen.",
   "The wine identity has changed. Continue only if existing reviews and drinking window still apply.": "Vinets identitet har ändrats. Fortsätt bara om befintliga omdömen och drickfönster fortfarande gäller.",
-  "Confirm that existing reviews apply to the changed wine identity, or remove them first.": "Bekräfta att befintliga omdömen gäller vinets ändrade identitet, eller ta bort dem först."
+  "Confirm that existing reviews apply to the changed wine identity, or remove them first.": "Bekräfta att befintliga omdömen gäller vinets ändrade identitet, eller ta bort dem först.",
+  "The app tries the free picture database and your saved presentation pictures automatically.": "Appen försöker automatiskt återanvända sparade produktbilder eller hitta en bild i den kostnadsfria bilddatabasen.",
+  "Search product pictures after saving (API cost)": "Sök produktbilder efter att vinet sparas (API-kostnad)",
+  "No picture yet. The free picture database may not cover this wine.": "Ingen bild ännu. Vinet kanske inte finns i den kostnadsfria bilddatabasen.",
+  "Presentation pictures may show another vintage of the same wine. This does not change the stored vintage.": "Produktbilder kan visa en annan årgång av samma vin. Den registrerade årgången ändras inte.",
+  "Search free picture database": "Sök i gratis bilddatabas",
+  "The search provider returned no image results.": "Söktjänsten returnerade inga bildträffar.",
+  "Image results were returned, but none had permitted, usable image links.": "Bildträffar hittades, men ingen hade en tillåten, användbar bildlänk.",
+  "Choose a picture of the same wine and bottle shape. The vintage may differ. Check the source and permission before saving.": "Välj en bild på samma vin och flasktyp. Årgången kan avvika. Kontrollera källan och att du får använda bilden innan du sparar.",
+  "Image results": "Bildträffar",
+  "Usable suggestions": "Användbara förslag",
+  "Web searches": "Webbsökningar",
+  "Confirm that the photo represents this wine and you have permission to use it.": "Bekräfta att bilden föreställer det här vinet och att du har rätt att använda den.",
+  "Vintage may differ": "Årgång kan avvika",
+  "Related source pages": "Relaterade källsidor",
+  "Open Google Images": "Öppna Google Bilder"
  }
 }

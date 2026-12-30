@@ -1,5 +1,11 @@
 # Changelog
 
+## Plus 0.1.3 (preview)
+- Presentation image matching permits another vintage of the same cuvée and bottle format; wine data stays unchanged.
+- Prefer reuse of local photos, retry previously empty free image matches once.
+- Broader paid AI image search, ten suggestions, text and image results, result-count diagnostics, safe thumbnail fallback and source links.
+- Explicit optional image search after registration; Google Images browser link and direct placeholder image action. No new AI provider or silent paid searches.
+
 ## Plus 0.1.2 (preview)
 - Precise-vintage, source-linked 100-point critic scores and explicit drinking windows in lookup suggestions.
 - Optional assessment search for a saved wine; no stock changes or overwrite of existing drinking windows.

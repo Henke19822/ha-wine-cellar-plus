@@ -148,8 +148,14 @@ class PlusTests(unittest.TestCase):
         with patch.object(lookup,"KEY","test"),patch.object(lookup,"WEB_ENABLED",True),patch.object(lookup,"_responses",return_value=response) as req:
             result=s.suggest_product_images(w["id"])
             self.assertEqual(req.call_args.args[0]["max_tool_calls"],1)
-            self.assertEqual(req.call_args.args[0]["tools"][0]["search_content_types"],["image"])
+            self.assertEqual(req.call_args.args[0]["tools"][0]["search_content_types"],["image","text"])
+            self.assertEqual(req.call_args.args[0]["tools"][0]["image_settings"]["max_results"],10)
+            self.assertEqual(req.call_args.kwargs["accept_partial"],True)
         self.assertEqual(len(result["images"]),1)
+        self.assertEqual(result["diagnostics"]["rawImages"],4)
+        self.assertEqual(result["diagnostics"]["blockedLinks"],1)
+        self.assertEqual(result["diagnostics"]["invalidLinks"],1)
+        self.assertEqual(result["diagnostics"]["duplicates"],1)
         item=result["images"][0]
         self.assertNotIn("imageUrl",item)
         token=item["token"]
@@ -165,6 +171,65 @@ class PlusTests(unittest.TestCase):
             get.assert_called_once()
         s.update_wine(w["id"],{"vintage":2021})
         with self.assertRaises(s.ApiError): s.product_image_candidate(w["id"],token)
+
+    def test_broader_image_query_and_thumbnail_fallback(self):
+        w=s.create_wine(dict(producer="Dezzani",wine="Dezzani La Vecchia Via",vintage=2004,size="750 ml",color="Red",quantity=1))
+        long_url="https://example.com/image.jpg?signature="+"a"*900
+        thumbnail="https://example.com/thumbnail.jpg"
+        response={"status":"incomplete","output":[{"type":"web_search_call",
+            "action":{"sources":[{"url":"https://example.com/wine"},{"url":"https://www.vivino.com/wine"}]},
+            "results":[{"type":"image_result","image_url":long_url,"thumbnail_url":thumbnail,"source_website_url":"https://example.com/wine","caption":"Same wine, 2016"}]}]}
+        lookup._cache.clear()
+        with patch.object(lookup,"KEY","test"),patch.object(lookup,"WEB_ENABLED",True),patch.object(lookup,"_responses",return_value=response) as req:
+            d=s.suggest_product_images(w["id"])
+            query=json.loads(req.call_args.args[0]["input"])
+            self.assertEqual(query["wine"],"La Vecchia Via")
+            self.assertEqual(query["preferred_vintage"],2004)
+            self.assertIn("another vintage is welcome",req.call_args.args[0]["instructions"])
+            self.assertEqual(d["sourcePages"],["https://example.com/wine"])
+            self.assertEqual(d["diagnostics"]["status"],"incomplete")
+            self.assertEqual(len(d["images"]),1)
+            self.assertTrue(s.suggest_product_images(w["id"])["cached"])
+            req.assert_called_once()
+        raw=b"\xff\xd8\xfftest"
+        with patch.object(s.plus_images,"download",side_effect=[s.plus_images.ImageError("Original unavailable"),(raw,"image/jpeg")]) as get:
+            token=d["images"][0]["token"]
+            out=s.choose_product_image(w["id"],{"token":token,"authorized":True})
+            self.assertEqual([x.args[0] for x in get.call_args_list],[long_url,thumbnail])
+            self.assertEqual(out["vintage"],2004)
+            self.assertEqual(out["quantity"],1)
+
+    def test_free_image_year_preference_and_reuse(self):
+        original=self.wine("Alpha",vintage=2004,place=self.display)
+        older=self.wine("Alpha",vintage=1999,place=self.shelf)
+        different=self.wine("Beta",vintage=1999,place=self.shelf)
+        row=s.get_wine(original["id"])
+        common=dict(brands="Test Estate",categories_tags=["en:wines"],quantity="750 ml",image_front_url="https://example.com/wine.png")
+        wrong_year=dict(common,product_name="Test Estate Alpha 2016")
+        exact_year=dict(common,product_name="Test Estate Alpha 2004")
+        wrong_size=dict(common,product_name="Test Estate Alpha 2004",quantity="3 l")
+        self.assertEqual(s.pick_product(row,[wrong_year])[1],wrong_year)
+        self.assertEqual(s.pick_product(row,[wrong_year,exact_year])[1],exact_year)
+        self.assertIsNone(s.pick_product(row,[wrong_size]))
+        self.assertIsNone(s.pick_product(row,[dict(common,product_name="Test Estate Alpha bag-in-box",quantity="")]))
+        data=b"\x89PNG\r\n\x1a\ntest"
+        s.save_image(original["id"],data,"upload")
+        with patch.object(s,"off_search",return_value=None) as free:
+            self.assertTrue(s.find_picture(older["id"]))
+            free.assert_not_called()
+            self.assertEqual(s.get_image(older["id"])[0],data)
+            self.assertEqual(s.get_wine(older["id"])["vintage"],1999)
+            self.assertFalse(s.find_picture(different["id"]))
+            free.assert_called_once()
+        wrong_format=s.create_wine(dict(producer="Test Estate",wine="Alpha",vintage=2000,size="1500 ml",color="Red",quantity=1))
+        self.assertFalse(s.reuse_product_picture(s.get_wine(wrong_format["id"])))
+
+    def test_no_images_diagnostics(self):
+        d=lookup.image_results({"status":"completed","output":[{"type":"web_search_call","action":{"sources":[{"url":"https://example.com/wine"}]}}]})
+        self.assertEqual(d["images"],[])
+        self.assertEqual(d["diagnostics"]["webCalls"],1)
+        self.assertEqual(d["diagnostics"]["rawImages"],0)
+        self.assertEqual(d["sourcePages"],["https://example.com/wine"])
 
     def test_image_private_addresses_and_redirect(self):
         def record(ip): return (2,1,6,"",(ip,443))

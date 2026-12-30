@@ -889,6 +889,21 @@
   "Assessment expired. Search again.": "Assessment expired. Search again.",
   "The wine has changed. Search again.": "The wine has changed. Search again.",
   "The wine identity has changed. Continue only if existing reviews and drinking window still apply.": "The wine identity has changed. Continue only if existing reviews and drinking window still apply.",
-  "Confirm that existing reviews apply to the changed wine identity, or remove them first.": "Confirm that existing reviews apply to the changed wine identity, or remove them first."
+  "Confirm that existing reviews apply to the changed wine identity, or remove them first.": "Confirm that existing reviews apply to the changed wine identity, or remove them first.",
+  "The app tries the free picture database and your saved presentation pictures automatically.": "The app tries the free picture database and your saved presentation pictures automatically.",
+  "Search product pictures after saving (API cost)": "Search product pictures after saving (API cost)",
+  "No picture yet. The free picture database may not cover this wine.": "No picture yet. The free picture database may not cover this wine.",
+  "Presentation pictures may show another vintage of the same wine. This does not change the stored vintage.": "Presentation pictures may show another vintage of the same wine. This does not change the stored vintage.",
+  "Search free picture database": "Search free picture database",
+  "The search provider returned no image results.": "The search provider returned no image results.",
+  "Image results were returned, but none had permitted, usable image links.": "Image results were returned, but none had permitted, usable image links.",
+  "Choose a picture of the same wine and bottle shape. The vintage may differ. Check the source and permission before saving.": "Choose a picture of the same wine and bottle shape. The vintage may differ. Check the source and permission before saving.",
+  "Image results": "Image results",
+  "Usable suggestions": "Usable suggestions",
+  "Web searches": "Web searches",
+  "Confirm that the photo represents this wine and you have permission to use it.": "Confirm that the photo represents this wine and you have permission to use it.",
+  "Vintage may differ": "Vintage may differ",
+  "Related source pages": "Related source pages",
+  "Open Google Images": "Open Google Images"
  }
 }

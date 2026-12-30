@@ -2005,10 +2005,12 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
         .catch(function (e) { photoErr.textContent = e.message; });
     }
     fileIn.addEventListener('change', function () { var f = fileIn.files[0]; fileIn.value = ''; if (f) takeFile(f); });
+    var imageAfterAdd = cfg.plus && adding && cfg.webLookup ? h('input',{type:'checkbox',id:'f_image_after_add'}) : null;
     var photoBox = h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'Picture' }), prev, photoBtn, pasteButton(takeFile, photoErr), cfg.plus ? null : readBtn,
       foundChk ? h('label', { 'class': 'note', 'for': 'f_found', style: 'display:flex;gap:8px;align-items:center' }, foundChk, 'Use the picture found online') : null,
       h('p', { 'class': 'note', text: 'You can also paste an image (Ctrl/⌘+V) or drop an image file here.' }),
-      !cur && !foundChk ? h('p', { 'class': 'note', text: 'Without a photo the app looks for a picture online.' }) : null, fileIn, photoErr);
+      !cur && !foundChk ? h('p', { 'class': 'note', text: cfg.plus ? 'The app tries the free picture database and your saved presentation pictures automatically.' : 'Without a photo the app looks for a picture online.' }) : null,
+      imageAfterAdd ? h('label',{'class':'chk'},imageAfterAdd,' Search product pictures after saving (API cost)') : null, fileIn, photoErr);
     allowDrop(photoBox, takeFile);
 
     var err = h('div', { 'class': 'err' });
@@ -2307,8 +2309,12 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
         if (useFound && !photoBlob && data.ean) data.fetchPicture = true;
         p = api('POST', 'api/wines', data);
       }
-      p.then(uploadPhoto).then(function (w) { setWine(w); if (placeSel && placeSel.value) rememberPlace(+placeSel.value); return loadCheckins(); }).then(function () { return placesOn() ? loadPlaces() : null; }).then(function () {
-        dlg.close(); render(); toast(edit ? 'Saved changes' : (ex && String(ex.vint) === String(vintageVal) ? 'Added ' + n + (n === 1 ? ' bottle' : ' bottles') : 'Added ' + prodName));
+      var savedWine = null;
+      p.then(uploadPhoto).then(function (w) { savedWine=w; setWine(w); if (placeSel && placeSel.value) rememberPlace(+placeSel.value); return loadCheckins(); }).then(function () { return placesOn() ? loadPlaces() : null; }).then(function () {
+        render(); toast(edit ? 'Saved changes' : (ex && String(ex.vint) === String(vintageVal) ? 'Added ' + n + (n === 1 ? ' bottle' : ' bottles') : 'Added ' + prodName));
+        if (imageAfterAdd && imageAfterAdd.checked && savedWine && !savedWine.img) {
+          openPhotoSheet(wineById(savedWine.id) || norm(savedWine), true);
+        } else dlg.close();
       }).catch(function (e) { err.textContent = e.message; save.disabled = false; });
     } });
     openSheet(edit ? 'Edit wine' : (ex ? 'Add bottles' : (pre.ean ? 'Add scanned bottle' : 'Add a wine')), body, [h('button', { type: 'button', 'class': 'btn', text: 'Cancel', onclick: function () { dlg.close(); } }), save]);
@@ -2318,7 +2324,8 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
   /* ---------- pictures ---------- */
   function picUrl(r) { return base + 'api/wines/' + r.id + '/image?v=' + encodeURIComponent(r.img || ''); }
   function picButton(r) {
-    var b = h('button', { type: 'button', 'class': 'pic' + (r.img ? ' has' : ''), title: 'Open ' + wineTitle(r), 'aria-label': 'Open ' + wineTitle(r), onclick: function () { openInfoSheet(r); } });
+    var addPicture = cfg.plus && !r.img;
+    var b = h('button', { type: 'button', 'class': 'pic' + (r.img ? ' has' : ''), title: addPicture ? 'Add picture…' : 'Open ' + wineTitle(r), 'aria-label': addPicture ? 'Add picture…' : 'Open ' + wineTitle(r), onclick: function () { if (addPicture) openPhotoSheet(r); else openInfoSheet(r); } });
     if (r.img) {
       var im = h('img', { src: picUrl(r), alt: '', loading: 'lazy' });
       im.addEventListener('error', function () { b.className = 'pic'; b.innerHTML = BOTTLE; });
@@ -2381,7 +2388,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
       im.src = url;
     });
   }
-  function openPhotoSheet(r) {
+  function openPhotoSheet(r, searchNow) {
     var msg = h('div', { 'class': 'err' }), file = h('input', { type: 'file', accept: 'image/*', hidden: true });
     var body = h('div', { 'class': 'f', style: 'gap:12px' });
     if (r.img) {
@@ -2389,25 +2396,35 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
       body.appendChild(r.imgSource === 'web'
         ? h('p', { 'class': 'note' }, 'Picture from ', r.imgUrl ? h('a', { href: r.imgUrl, target: '_blank', rel: 'noopener noreferrer', text: r.imgCredit || 'Open Food Facts' }) : (r.imgCredit || 'the internet'), '. Not the right one? Add your own photo.')
         : h('p', { 'class': 'note', text: 'Your own photo.' }));
-    } else body.appendChild(h('p', { 'class': 'note', text: 'No picture yet. The app looks for one online by itself, or you can add your own photo.' }));
+    } else body.appendChild(h('p', { 'class': 'note', text: cfg.plus ? 'No picture yet. The free picture database may not cover this wine.' : 'No picture yet. The app looks for one online by itself, or you can add your own photo.' }));
+    if (cfg.plus) body.appendChild(h('p',{'class':'note',text:'Presentation pictures may show another vintage of the same wine. This does not change the stored vintage.'}));
     function busy(btn, label, job) {
       btn.disabled = true; var old = btn.textContent; btn.textContent = label; msg.textContent = '';
       job().then(function (w) { setWine(w); render(); openPhotoSheet(rows.find(function (x) { return x.id === r.id; }) || r); })
         .catch(function (e) { msg.textContent = e.message; btn.disabled = false; btn.textContent = old; });
     }
     var take = h('button', { type: 'button', 'class': 'btn primary', text: 'Take or choose a photo', onclick: function () { file.click(); } });
-    var find = h('button', { type: 'button', 'class': 'btn', text: 'Find a picture online', onclick: function () { busy(find, 'Searching…', function () { return api('POST', 'api/wines/' + r.id + '/image/search'); }); } });
+    var find = h('button', { type: 'button', 'class': 'btn', text: cfg.plus ? 'Search free picture database' : 'Find a picture online', onclick: function () { busy(find, 'Searching…', function () { return api('POST', 'api/wines/' + r.id + '/image/search'); }); } });
     var suggestions = h('div',{'class':'f',style:'gap:12px'});
-    var imageAI = cfg.plus && cfg.webLookup ? h('button',{type:'button','class':'btn',text:'Search product images (AI)',onclick:function(){
-      if (!window.confirm(tr('Search the web for product photos? This can incur an additional API charge.'))) return;
+    function searchImages(confirmed) {
+      if (!confirmed && !window.confirm(tr('Search the web for product photos? This can incur an additional API charge.'))) return;
       imageAI.disabled=true; msg.textContent=''; suggestions.replaceChildren(h('p',{'class':'note',text:'Searching…'}));
       api('POST','api/wines/'+r.id+'/image/suggest').then(function(d){
         suggestions.replaceChildren();
-        if (!d.images.length) { suggestions.appendChild(h('p',{'class':'note',text:'No product images found. Open the producer source or choose your own picture.'})); return; }
-        suggestions.appendChild(h('p',{'class':'note',text:'Choose the correct bottle and vintage. Search images are not verified; check permission before saving.'}));
+        var di=d.diagnostics || {};
+        var raw=di.rawImages || 0, accepted=d.images.length;
+        if (!accepted) {
+          suggestions.appendChild(h('p',{'class':'note',text:!raw ? 'The search provider returned no image results.' : 'Image results were returned, but none had permitted, usable image links.'}));
+        } else {
+          suggestions.appendChild(h('p',{'class':'note',text:'Choose a picture of the same wine and bottle shape. The vintage may differ. Check the source and permission before saving.'}));
+        }
+        if (d.diagnostics) {
+          suggestions.appendChild(h('p',{'class':'sm',text: tr('Image results')+': '+raw+' · '+tr('Usable suggestions')+': '+accepted+
+            ' · '+tr('Web searches')+': '+(di.webCalls||0)+(d.cached?' · '+tr('Reused earlier search.'):'')}));
+        }
         d.images.forEach(function(c){
           var chooseBtn = h('button',{type:'button','class':'btn',text:'Use this product picture',disabled:true,onclick:function(){
-            if (!window.confirm(tr('Confirm that this is the correct picture and you have permission to use it.'))) return;
+            if (!window.confirm(tr('Confirm that the photo represents this wine and you have permission to use it.'))) return;
             busy(chooseBtn,'Saving…',function(){return api('POST','api/wines/'+r.id+'/image/choose',{token:c.token,authorized:true});});
           }});
           var imageHost=h('div',{'class':'f'}), im=h('img',{'class':'photo',alt:c.caption || 'Product image suggestion',loading:'lazy',style:'max-height:210px;object-fit:contain;align-self:center;max-width:100%'});
@@ -2417,21 +2434,29 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
           imageHost.appendChild(im);
           suggestions.appendChild(h('div',{'class':'card f',style:'box-shadow:none;background:var(--fill)'},imageHost,
             c.caption?h('p',{'class':'sm',text:c.caption}):null,
-            h('a',{href:c.sourceUrl,target:'_blank',rel:'noopener noreferrer',text:'View source'}),chooseBtn));
+            h('p',{'class':'note',text:'Vintage may differ'}),h('a',{href:c.sourceUrl,target:'_blank',rel:'noopener noreferrer',text:'View source'}),chooseBtn));
         });
+        if (d.sourcePages && d.sourcePages.length) {
+          suggestions.appendChild(h('div',{'class':'f'},h('div',{'class':'lab',text:'Related source pages'}),
+            d.sourcePages.slice(0,5).map(function(u){return h('a',{href:u,target:'_blank',rel:'noopener noreferrer',text:new URL(u).hostname});})));
+        }
       }).catch(function(e){suggestions.replaceChildren();msg.textContent=e.message;}).then(function(){imageAI.disabled=false;});
-    }}) : null;
+    }
+    var imageAI = cfg.plus && cfg.webLookup ? h('button',{type:'button','class':'btn',text:'Search product images (AI)',onclick:function(){searchImages(false);}}) : null;
+    // This opens the browser only; the HA app does not scrape Google Images.
+    var googleImageLink = cfg.plus ? h('a',{'class':'btn',href:'https://www.google.com/search?tbm=isch&q='+encodeURIComponent([r.producer,wineNameOf(r.raw)||r.name,r.appellation,'wine bottle'].filter(Boolean).join(' ')),target:'_blank',rel:'noopener noreferrer',text:'Open Google Images'}) : null;
     var producerLink = cfg.plus && r.raw.lookup && r.raw.lookup.sourceUrl ? h('a',{'class':'btn',href:r.raw.lookup.sourceUrl,target:'_blank',rel:'noopener noreferrer',text:'Open wine source'}) : null;
     function saveFile(f) {
       busy(take, 'Saving…', function () { return shrink(f, 1000).then(function (b) { return api('PUT', 'api/wines/' + r.id + '/image', null, b, 'image/jpeg'); }); });
     }
     file.addEventListener('change', function () { var f = file.files[0]; file.value = ''; if (f) saveFile(f); });
     var rm = r.img ? h('button', { type: 'button', 'class': 'btn danger', text: 'Remove picture', onclick: function () { busy(rm, 'Removing…', function () { return api('DELETE', 'api/wines/' + r.id + '/image'); }); } }) : null;
-    body.appendChild(h('div', { 'class': 'pick' }, take, pasteButton(saveFile, msg), find, imageAI, producerLink, rm)); body.appendChild(suggestions); body.appendChild(file);
+    body.appendChild(h('div', { 'class': 'pick' }, take, pasteButton(saveFile, msg), find, imageAI, googleImageLink, producerLink, rm)); body.appendChild(suggestions); body.appendChild(file);
     body.appendChild(h('p', { 'class': 'note', text: 'You can also paste an image (Ctrl/⌘+V) or drop an image file on this window.' })); body.appendChild(msg);
     allowDrop(body, saveFile);
     openSheet(wineTitle(r), body);
     pasteTarget = saveFile;
+    if (searchNow && imageAI && !r.img) searchImages(true);
   }
 
   /* ---------- barcode scan ---------- */
