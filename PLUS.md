@@ -1,10 +1,10 @@
-# Wine Cellar Plus 0.1.0 — initial preview
+# Wine Cellar Plus 0.1.1 — preview
 
 This fork preserves Niklas Schwarz's work under Apache-2.0. It is not a production release yet. Original installation is unaffected.
 
 ## Setup
 
-1. Install the separate Wine Cellar Plus app from this fork after the preview branch is merged.
+1. Install the separate Wine Cellar Plus app from the preview repository URL `https://github.com/Henke19822/ha-wine-cellar-plus#plus-v0.1`. Existing preview installations can update without reinstalling; back up first.
 2. Start the app. A new empty database is initialized with Swedish country/currency and storage locations. Set the UI language to Swedish in Appearance if necessary.
 3. For fully automatic web identification, create an OpenAI API key in your own API account (API billing is separate from ChatGPT Plus). Do not share the key in GitHub or chat. In the app Configuration, enter `openai_lookup_key`, select an available image-input and web-search compatible Responses API model with `openai_lookup_model`, set `web_lookup: true`, save and restart. The preview default model is configurable; your API account must have access to it. Verify the first lookup before relying on it. If you have an existing Gemini or Claude label-reading setup it still works with its respective key; the OpenAI key takes precedence. Without cloud keys, on-device OCR and local catalogue search still work.
 4. Register a bottle: Add wine → Identify wine. Type its name, Systembolaget article number/link, or take an identification photo. Confirm the right result, vintage and size. Add bottle count and location and save. An unknown year differs from explicit NV. Missing or conflicting values require your review. The product photo is separate from the identification photo.
@@ -18,6 +18,32 @@ This fork preserves Niklas Schwarz's work under Apache-2.0. It is not a producti
 | Hylla 2–5 | 20 bottles suggested per shelf, may exceed |
 
 Change capacities in Storage places. Move individual bottles with existing Move functionality. In Storage places, choose Swap bottles to exchange one bottle between different shelves, even if both are full. All stock changes roll back on capacity errors; swaps record two zero-delta movement events. The five default shelves are seeded only once on an empty database.
+
+## Open bottles and overview
+
+Use Drink in the navigation (or tap a wine and Open one). All stocked wines are listed, including wines without drinking windows; ready/urgent wines are first. Choose the shelf if multiple locations contain the wine, then log an opened bottle with optional tasting note/rating, or remove one without counting it as consumed. Zero stock retains the wine and history. Stats shows colour, grape, country, region, vintage, places and value; grape blends count once against each named grape, not as fractional bottles.
+
+The new MQTT summary sensors can populate a standard HA Entities card (check actual entity IDs in your installation):
+
+```yaml
+type: entities
+title: Vinkällare
+entities:
+  - entity: sensor.wine_cellar_plus_bottles
+    name: Flaskor
+  - entity: sensor.wine_cellar_plus_red
+    name: Rött
+  - entity: sensor.wine_cellar_plus_white
+    name: Vitt
+  - entity: sensor.wine_cellar_plus_rose
+    name: Rosé
+  - entity: sensor.wine_cellar_plus_sparkling
+    name: Mousserande
+  - entity: sensor.wine_cellar_plus_value
+    name: Uppskattat värde
+```
+
+Sparkling is a style, included in its corresponding colour as well; do not add it to the colour totals. The bottle-count sensor has a `by_grape` attribute (up to 30 named grapes, ordered by bottle count). A standard Markdown card can render that list, or use the existing Stats view for details. No extra HACS card is necessary.
 
 ## Catalogue and source policy
 
@@ -53,19 +79,19 @@ Import/export → Import permitted wine catalogue (JSON). The selected file must
 
 Catalogue import replaces the catalogue, never the cellar. Max request size 8 MiB / 50,000 rows. The uploaded dataset is stored locally, not bundled or committed. It is included in the normal HA app data backup; standalone cellar JSON exports include selected wine metadata, not the whole imported catalogue. Price suggestions do not overwrite actual purchase price.
 
-Web lookup sends the wine identity and observed vintage/format to OpenAI. It requests producer/importer/distributor sources and blocks Systembolaget, Vivino, Wine-Searcher and CellarTracker. The provider's returned links are checked against actual search citations/results. AI suggestions are not independently validated facts. Unknown values stay blank; a source link may be for a family of vintages, so verify your exact bottle. At most 25 noncached web requests per rolling day per process; limit resets on restart. Provider-side usage controls are recommended. Label reading sends the label image to the selected cloud provider (or stays in browser for local OCR); image recognition and search can incur separate costs.
+Web lookup sends the wine identity and observed vintage/format to OpenAI. It requests producer/importer/distributor sources and blocks Systembolaget, Vivino, Wine-Searcher and CellarTracker. The provider's returned links are checked against actual search citations/results. AI suggestions are not independently validated facts. Unknown values stay blank; a source link may be for a family of vintages, so verify your exact bottle. Local matches skip paid searches by default; explicitly broaden to the web if necessary. Nonempty web lookup results are cached locally for 30 days (up to 200 query keys including vintage, volume and model); image suggestions are cached in memory for an hour. At most 25 noncached web requests (including image searches) per rolling day per process; limit resets on restart. The search context and number of web tool calls are capped (three for identification and one for image suggestions). Actual charges vary by model and search; review provider usage. The app logs model, token usage and web tool call count, without the API key or query. Provider-side usage controls are recommended. Label reading sends the label image to the selected cloud provider (or stays in browser for local OCR); image recognition and search can incur separate costs.
 
-Automatic presentation images are fetched independently from Open Food Facts when a match exists (CC BY-SA attribution). The photo taken to identify a label is not used as the stored product photo. If a good product image is unavailable, the wine shows a placeholder; upload an image you are allowed to use. OFF images may be user-contributed rather than studio product shots. Producer catalogue image retrieval beyond OFF is not implemented in this preview.
+Automatic presentation images are fetched independently from Open Food Facts when a match exists (CC BY-SA attribution). The photo taken to identify a label is not used as the stored product photo. If a good product image is unavailable, the wine shows a placeholder. Tap it and choose Search product pictures (AI) to request an explicit, potentially billable image search, preview the actual search results and check the source. Save only after confirming the picture and permission to use it. If previews fail, open the wine source or upload an authorized picture. Only direct public HTTPS image URLs (JPEG/PNG/WebP, up to 3 MiB, IPv4, no redirects) can be previewed; the provider may not return a usable picture for every wine. OFF images may be user-contributed rather than studio product shots. No additional paid image search is triggered silently.
 
 ## Development and verification
 
 Run locally with Python 3, `DB_TYPE=sqlite SQLITE_PATH=/tmp/wine-plus.db WINE_CELLAR_PLUS=1 AUTO_IMAGES=0 AUTO_PRICES=0 python3 wine_cellar/app/server.py`. Open http://localhost:8099 (local testing only).
 
 - `python3 test_api.py`: upstream regression set, including data backup/restore.
-- `python3 test_plus.py`: Plus seed, rollback, swap, sourced candidate lookup, ambiguous year/size, unknown vs NV, MQTT payload and cleanup; mocked API response, no real key.
+- `python3 test_plus.py`: Plus seed, rollback, swap, sourced candidate lookup, ambiguous year/size, unknown vs NV, MQTT payload and cleanup; local/cache behavior, image result and network safety, open/remove, summary counts, and MQTT payload and cleanup; mocked API response, no real key.
 - `python3 test_ui.py`: upstream Playwright browser checks; requires Chromium.
 - `python3 test_plus_ui.py`: Plus browser flow; requires Chromium.
 
-No live Home Assistant, real OpenAI API or actual Systembolaget catalogue has yet been tested. Test before using for your only inventory copy. PostgreSQL compatibility of the Plus additions has not been integration-tested; the normal HA app uses SQLite. If MQTT is enabled and publishing fails, retained data may be stale; active wine sensors expire after four minutes without updates. Disable sensors before uninstalling to remove retained Discovery topics. Exclude individual sensors from Recorder if desired.
+The owner successfully tested wine identification in 0.1.0. The new 0.1.1 image search, cost limits and MQTT dashboard additions have not been tested against a live Home Assistant or paid OpenAI API. Test before using for your only inventory copy. PostgreSQL compatibility of the Plus additions has not been integration-tested; the normal HA app uses SQLite. If MQTT is enabled and publishing fails, retained data may be stale; active wine sensors expire after four minutes without updates. Disable sensors before uninstalling to remove retained Discovery topics. Exclude individual sensors from Recorder if desired.
 
 Upstream LICENSE/NOTICE and authorship are retained. Do not commit credentials, private cellar data, or restricted catalogue files.

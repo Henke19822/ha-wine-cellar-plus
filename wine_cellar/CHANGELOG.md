@@ -1,5 +1,12 @@
 # Changelog
 
+## Plus 0.1.1 (preview)
+- Storage choice immediately after bottle quantity; display-shelf space hint.
+- Prefer local matches, persist recent successful web lookups, bound web tool calls and context size.
+- Explicit optional product-image search on a saved wine, preview and source confirmation; secure direct HTTPS downloads.
+- Open or remove any stocked bottle (including wines with no drinking window), respecting shelf choice; improved colour and grape statistics.
+- MQTT colour and sparkling counts and top grape counts; standard Lovelace card can use these.
+
 ## Plus 0.1.0 (preview)
 - Source-aware lookup, optional OpenAI vision and web search, local permitted catalogues.
 - Explicit vintage and bottle format confirmation; unknown vintage is not non-vintage.

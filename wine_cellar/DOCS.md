@@ -1,7 +1,7 @@
-# Wine Cellar Plus — preview 0.1.0
+# Wine Cellar Plus — preview 0.1.1
 
 This app is a separate Apache-2.0 fork of Niklas Schwarz's Wine Cellar.
-See [Plus setup and limitations](https://github.com/Henke19822/ha-wine-cellar-plus/blob/main/PLUS.md).
+See [Plus setup and limitations](https://github.com/Henke19822/ha-wine-cellar-plus/blob/plus-v0.1/PLUS.md).
 Install alongside the original; no existing data is migrated automatically.
 Use the Configuration tab to set your optional OpenAI API key/model and enable web lookup.
 The old Systembolaget mirror is disabled. Identification photos are never stored as presentation images in the new registration flow.

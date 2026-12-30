@@ -118,6 +118,78 @@ class PlusTests(unittest.TestCase):
         self.assertFalse(req.call_args.args[0]["store"])
         self.assertIn("systembolaget.se",req.call_args.args[0]["tools"][0]["filters"]["blocked_domains"])
 
+    def test_local_lookup_and_persistent_cache(self):
+        self.wine("Alpha", place=self.display)
+        lookup._cache.clear()
+        response={"status":"completed","output":[
+            {"type":"web_search_call","action":{"sources":[{"url":"https://example.com/beta"}]}},
+            {"type":"message","content":[{"type":"output_text","text":json.dumps({"candidates":[dict(producer="Other Estate",name="Beta", vintage=2021,volume=750,sourceUrl="https://example.com/beta")]})}]}]}
+        with patch.object(lookup,"KEY","test"),patch.object(lookup,"WEB_ENABLED",True),patch.object(lookup,"_responses",return_value=response) as req:
+            d=s.wine_lookup({"query":"Test Estate Alpha","web":True})
+            self.assertEqual(d["searchMode"],"local")
+            self.assertEqual(len(d["candidates"]),1)
+            req.assert_not_called()
+            self.assertEqual(s.wine_lookup({"query":"Other Estate Beta","web":True})["searchMode"],"web")
+            args=req.call_args.args[0]
+            self.assertEqual(args["max_tool_calls"],3)
+            self.assertEqual(args["tools"][0]["search_context_size"],"low")
+            lookup._cache.clear()
+            self.assertEqual(s.wine_lookup({"query":"other estate beta","web":True})["searchMode"],"cache")
+            req.assert_called_once()
+
+    def test_product_image_confirmation_and_binding(self):
+        w=self.wine(qty=2,place=self.display)
+        other=self.wine("Other")
+        valid={"type":"image_result","image_url":"https://example.com/bottle.png","source_website_url":"https://example.com/wine","caption":"Bottle"}
+        response={"status":"completed","output":[{"type":"web_search_call","results":[valid,valid,
+            dict(valid,source_website_url="https://www.systembolaget.se/product"),
+            dict(valid,image_url="file:///tmp/secret")]}]}
+        lookup._cache.clear()
+        with patch.object(lookup,"KEY","test"),patch.object(lookup,"WEB_ENABLED",True),patch.object(lookup,"_responses",return_value=response) as req:
+            result=s.suggest_product_images(w["id"])
+            self.assertEqual(req.call_args.args[0]["max_tool_calls"],1)
+            self.assertEqual(req.call_args.args[0]["tools"][0]["search_content_types"],["image"])
+        self.assertEqual(len(result["images"]),1)
+        item=result["images"][0]
+        self.assertNotIn("imageUrl",item)
+        token=item["token"]
+        with self.assertRaises(s.ApiError): s.choose_product_image(w["id"],{"token":token})
+        with self.assertRaises(s.ApiError): s.product_image_candidate(other["id"],token)
+        data=b"\x89PNG\r\n\x1a\n"+"test bytes".encode()
+        with patch.object(s.plus_images,"download",return_value=(data,"image/png")) as get:
+            s.product_image_candidate(w["id"],token)
+            out=s.choose_product_image(w["id"],{"token":token,"authorized":True})
+            self.assertEqual(out["quantity"],2)
+            self.assertEqual(out["imgSource"],"web")
+            self.assertEqual(out["imgUrl"],"https://example.com/wine")
+            get.assert_called_once()
+        s.update_wine(w["id"],{"vintage":2021})
+        with self.assertRaises(s.ApiError): s.product_image_candidate(w["id"],token)
+
+    def test_image_private_addresses_and_redirect(self):
+        def record(ip): return (2,1,6,"",(ip,443))
+        for records in [[record("127.0.0.1")],[record("93.184.216.34"),record("192.168.1.1")]]:
+            with patch.object(s.plus_images.socket,"getaddrinfo",return_value=records):
+                with self.assertRaises(s.plus_images.ImageError): s.plus_images.public_addresses("example.com")
+        with patch.object(s.plus_images,"public_addresses",return_value=["93.184.216.34"]),patch.object(s.plus_images.http.client,"HTTPSConnection") as conn:
+            conn.return_value.getresponse.return_value.status=302
+            with self.assertRaises(s.plus_images.ImageError): s.plus_images.download("https://example.com/pic.jpg")
+            conn.return_value.close.assert_called_once()
+
+    def test_open_unplaced_and_placed_and_summary(self):
+        a=self.wine(qty=3,place=self.display,varietal="80% Grenache, 10% Syrah, 10% Mourvèdre")
+        s.adjust_wine(a["id"],{"delta":1,"kind":"add"})
+        b=s.create_wine(dict(producer="Test Estate",wine="White",vintage=2022,size="750 ml",color="White",style="Sparkling",quantity=2,varietal="Syrah",placeId=self.shelf))
+        self.assertEqual(s.cellar_numbers()["red"],4)
+        self.assertEqual(s.cellar_numbers()["sparkling"],2)
+        self.assertEqual(s.cellar_numbers()["white"],2)
+        s.adjust_wine(a["id"],{"delta":-1,"kind":"drink","unplaced":True})
+        self.assertEqual(s._place_count(self.display),3)
+        with self.assertRaises(s.ApiError): s.adjust_wine(a["id"],{"delta":-1,"kind":"drink","unplaced":True})
+        s.adjust_wine(a["id"],{"delta":-1,"kind":"drink","placeId":self.display})
+        self.assertEqual(s._place_count(self.display),2)
+        self.assertEqual(s.cellar_numbers()["byGrape"],[{"name":"Syrah","bottles":4},{"name":"Grenache","bottles":2},{"name":"Mourvèdre","bottles":2}])
+
     def test_mqtt(self):
         a=self.wine(qty=2,place=self.display)
         b=self.wine(vintage=2021,qty=1,place=self.shelf)
@@ -131,6 +203,9 @@ class PlusTests(unittest.TestCase):
             self.assertEqual(payload["quantity"],2)
             self.assertEqual(payload["locations"],[{"name":"Displayhylla","quantity":2}])
             self.assertEqual(payload["vintage"],2020)
+            self.assertEqual(json.loads(msgs["wine_cellar_plus/state"])["red"],3)
+            self.assertIn("by_grape",json.loads(msgs["wine_cellar_plus/list/bottles"]))
+            self.assertIn("homeassistant/sensor/wine_cellar_plus/red/config",msgs)
             s.adjust_wine(b["id"],{"delta":-1})
             s.ha_sensors_publish()
             msgs={k:v for k,v,_ in pub.call_args.args[0]}

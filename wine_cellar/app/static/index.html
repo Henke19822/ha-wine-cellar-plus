@@ -619,14 +619,16 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     color: function (r) { return r.color; }, style: function (r) { return r.style; }, country: function (r) { return r.country; },
     region: function (r) { return r.region; }, vintage: function (r) { return String(r.vint); }, status: function (r) { return r.status; },
     producer: function (r) { return r.producer; },
-    varietal: function (r) { return grapes(r); }, appellation: function (r) { return r.appellation; },
+    varietal: grapeNames, appellation: function (r) { return r.appellation; },
     tag: function (r) { var t = tagMap[r.id] || []; return Array.from(new Set(t.map(function (x) { return TAGL[x.kind]; }))); },
     place: function (r) { if (!placesOn()) return []; var v = (r.stock || []).map(function (s) { var p = placeById(s.placeId); return p ? p.name : null; }).filter(Boolean); if (unplacedOf(r) > 0) v.push(NOPLACE); return v; }
   };
   var tagMap = {};
   var TAGL = { gift_received: 'Gift received', gift_given: 'Given as a gift', special: 'Special occasion' };
   var OCCL = { birthday: 'Birthday', anniversary: 'Anniversary', wedding: 'Wedding', christmas: 'Christmas', graduation: 'Graduation', dinner: 'Dinner', other: 'Other' };
-  function grapes(r) { return String(r.varietal || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean); }
+  function grapes(r) { return String(r.varietal || '').replace(/(\d),(\d+\s*%)/g, '$1.$2').split(/[,;·]/).map(function (x) { return x.trim(); }).filter(Boolean); }
+  function grapeName(g) { return g.replace(/\b\d+(?:[.,]\d+)?\s*%/g, '').replace(/\(\s*\)/g, '').trim(); }
+  function grapeNames(r) { return Array.from(new Map(grapes(r).map(grapeName).filter(Boolean).map(function(g) { return [g.toLowerCase(), g]; })).values()); }
   var state = { color: new Set(), style: new Set(), country: new Set(), region: new Set(), vintage: new Set(), status: new Set(), producer: new Set(), varietal: new Set(), appellation: new Set(), tag: new Set(), place: new Set(), q: '', sort: 'vintage_new', showEmpty: false };
 
   var LOC = 'en', CUR = 'EUR';
@@ -1065,7 +1067,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     parts.forEach(function (x, i) { if (i) p.appendChild(document.createTextNode(' · ')); p.appendChild(typeof x === 'string' ? document.createTextNode(x) : x); });
     return p;
   }
-  function grapeLinks(r) { return grapes(r).map(function (g) { return lnk(g, function () { showAll('varietal', g); }, 'Show all wines with ' + g); }); }
+  function grapeLinks(r) { return grapes(r).map(function (g) { return lnk(g, function () { showAll('varietal', grapeName(g)); }, 'Show all wines with ' + g); }); }
   var STI = {
     ready: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
     hold: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -1220,29 +1222,30 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     })(i);
     paint(); return wrap;
   }
-  /* the Drink button: pick a bottle to open, most urgent first */
+  /* Plus: choose any stocked bottle, with drinking recommendations first. */
   function openDrinkMenu() {
-    var list = rows.filter(function (r) { return r.qty > 0 && (r.status === 'past' || r.status === 'ready'); });
-    var rank = function (r) { return r.status === 'past' ? 0 : r.e === YEAR ? 1 : 2; };
-    list.sort(function (a, b) { return rank(a) - rank(b) || (a.e || 9999) - (b.e || 9999) || b.qty - a.qty || a.producer.localeCompare(b.producer); });
+    var list = rows.filter(function (r) { return r.qty > 0 && (cfg.plus || r.status === 'past' || r.status === 'ready'); });
+    var rank = function(r) { return r.status === 'past' ? 0 : r.status === 'ready' ? (r.e === YEAR ? 1 : 2) : r.status === 'nowin' ? 3 : 4; };
+    list.sort(function (a, b) { return rank(a) - rank(b) || (a.e || 9999) - (b.e || 9999) || a.producer.localeCompare(b.producer); });
     var host = h('div', { 'class': 'dnlist' }), q = h('input', { 'class': 'in', type: 'search', placeholder: 'Search these wines', 'aria-label': 'Search wines to drink' });
-    var why = function (r) { return r.status === 'past' ? 'Past peak since ' + r.e : r.e === YEAR ? 'Best this year' : r.e ? 'Best by ' + r.e : 'Ready now'; };
+    var titles = ['Past their window', 'Best this year', 'Ready to drink', 'No drinking window', 'Best to wait'];
+    function why(r) { return r.status === 'past' ? 'Past peak since ' + r.e : r.status === 'nowin' ? 'No drinking window' : r.status === 'hold' ? 'Best to wait' : r.e === YEAR ? 'Best this year' : r.e ? 'Best by ' + r.e : 'Ready now'; }
     function paint() {
       var t = q.value.trim().toLowerCase(), shown = list.filter(function (r) { return !t || queryMatches(r, t); });
       host.replaceChildren();
-      if (!shown.length) { host.appendChild(h('p', { 'class': 'empty', text: list.length ? 'No wine matches.' : 'Nothing is ready to drink right now.' })); return; }
+      if (!shown.length) { host.appendChild(h('p', { 'class': 'empty', text: list.length ? 'No wine matches.' : cfg.plus ? 'No bottles in the cellar.' : 'Nothing is ready to drink right now.' })); return; }
       var last = -1;
       shown.forEach(function (r) {
         var k = rank(r);
-        if (k !== last) { last = k; host.appendChild(h('div', { 'class': 'gl', text: k === 0 ? 'Past their window' : k === 1 ? 'Best this year' : 'Ready to drink' })); }
+        if (k !== last) { last = k; host.appendChild(h('div', { 'class': 'gl', text: titles[k] })); }
         var d = h('span', { 'class': 'dot' }); d.style.background = COLOR_HEX[r.color] || OTHER_HEX;
         host.appendChild(h('button', { type: 'button', 'class': 'dnrow', onclick: function () { openDrinkSheet(r); }, 'aria-label': 'Open a bottle of ' + wineTitle(r) },
-          d, h('span', { 'class': 'dnn' }, h('b', { text: (r.name || r.producer) + ' ' + (r.vint === 'NV' ? 'NV' : r.vint) }), h('span', { 'class': 'sm', text: [r.name ? r.producer : '', why(r)].filter(Boolean).join(' · ') })),
+          d, h('span', { 'class': 'dnn' }, h('b', { text: (r.name || r.producer) + ' ' + (r.vint === 'NV' ? 'NV' : r.vint) }), h('span', { 'class': 'sm', text: [r.name ? r.producer : '', why(r)].filter(Boolean).join(' · ') }), cfg.plus ? placeChips(r) : null),
           h('span', { 'class': 'dnq', text: fmtN(r.qty) + (r.qty === 1 ? ' bottle' : ' bottles') })));
       });
     }
     q.addEventListener('input', paint); paint();
-    openSheet('Drink now', h('div', { 'class': 'f', style: 'gap:10px' }, list.length > 6 ? q : null, h('p', { 'class': 'note', text: 'Pick a bottle to open. The most urgent wines are first.' }), host));
+    openSheet(cfg.plus ? 'Open a bottle' : 'Drink now', h('div', { 'class': 'f', style: 'gap:10px' }, cfg.plus || list.length > 6 ? q : null, h('p', { 'class': 'note', text: 'Pick a bottle to open. The most urgent wines are first.' }), host));
   }
   function openDrinkSheet(r, bottleId) {
     var rating = 0, note = h('textarea', { 'class': 'in', placeholder: 'Tasting note (optional)', 'aria-label': 'Tasting note', maxlength: 500 });
@@ -1251,13 +1254,17 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     var body = h('div', { 'class': 'f' }, h('div', { 'class': 'prod', text: wineTitle(r) }), h('div', { 'class': 'sm', text: fmtN(r.qty) + (r.qty === 1 ? ' bottle' : ' bottles') + ' left' + (single && !pk.node ? ' in ' + single.name : '') }),
       pk.node, h('div', { 'class': 'lab', text: 'Rating' }), stars(0, function (v) { rating = v; }), note, err);
     var log = h('button', { type: 'button', 'class': 'btn primary', text: 'Log it', onclick: function () {
-      log.disabled = true;
+      log.disabled = rm.disabled = true;
       var pay = { delta: -1, kind: 'drink', rating: rating || null, note: note.value }; if (placesOn() && pk.value()) pay.placeId = pk.value();
-      adjust(r, pay, 'Enjoy! Logged ' + r.producer, null).then(function () { dlg.close(); }).catch(function (e) { err.textContent = e.message; log.disabled = false; });
+      if (placesOn() && !pk.value()) pay.unplaced = true;
+      adjust(r, pay, 'Enjoy! Logged ' + r.producer, null).then(function () { dlg.close(); }).catch(function (e) { err.textContent = e.message; log.disabled = rm.disabled = false; });
     } });
     var rm = h('button', { type: 'button', 'class': 'btn', text: 'Remove without logging', onclick: function () {
-      if (placesOn() && pk.value()) { dlg.close(); adjust(r, { delta: -1, kind: 'remove', placeId: pk.value() }, 'Removed one bottle', null).catch(function () {}); return; }
-      dlg.close(); quick(r, -1);
+      log.disabled = rm.disabled = true;
+      var pid = pk.value(), pay = { delta: -1, kind: 'remove' };
+      if (placesOn() && pid) pay.placeId = pid;
+      if (placesOn() && !pid) pay.unplaced = true;
+      adjust(r, pay, 'Removed one bottle', null).then(function () { dlg.close(); }).catch(function (e) { err.textContent = e.message; log.disabled = rm.disabled = false; });
     } });
     openSheet('Open a bottle', body, [rm, log]);
   }
@@ -1931,7 +1938,15 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
       placeSel = h('select', { 'class': 'in', id: 'f_place', 'aria-label': 'Where to put the bottles' }, [h('option', { value: '', text: NOPLACE })].concat(places.map(function (p) { return h('option', { value: String(p.id), text: p.name }); })));
       var lp0 = ex ? addPlaceFor(ex) : lastPlace(); if (lp0) placeSel.value = String(lp0);
       placeNote = shelfNotesOn() ? h('input', { 'class': 'in', maxlength: 100, placeholder: 'Shelf note (optional), e.g. top shelf', 'aria-label': 'Shelf note' }) : null;
-      placeBox = h('div', { 'class': 'f' }, h('label', { 'for': 'f_place', text: 'Put the bottles in' }), placeSel, placeNote);
+      var capHint = cfg.plus ? h('p', {'class':'note'}) : null;
+      placeBox = h('div', { 'class': 'f' }, h('label', { 'for': 'f_place', text: 'Put the bottles in' }), placeSel, capHint, placeNote);
+      if (capHint) {
+        function paintCapacity() {
+          var p = places.find(function(x){return String(x.id)===placeSel.value;});
+          capHint.textContent = !p || !p.capacity ? '' : (p.hardLimit ? tr('Free spaces') + ': ' + Math.max(0,p.capacity-p.bottles) + ' / ' + p.capacity : p.bottles + ' / ' + p.capacity + '+');
+        }
+        placeSel.addEventListener('change',paintCapacity); paintCapacity();
+      }
     } else if (placesOn() && edit) {
       placeBox = h('p', { 'class': 'note', text: 'Where the bottles are kept is shown in the bottle info. Use Move there to change it.' });
     }
@@ -2001,14 +2016,20 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
       matches.replaceChildren();
       lookupNote.textContent = tr('Check the vintage, grape and bottle size before saving.') + (c.vintage == null ? ' ' + tr('Vintage not confirmed by the source.') : '');
     }
-    function lookup(fromButton) {
+    function lookup(fromButton, forceWeb) {
       var q = qIn.value.trim() || [P[1].value, W[1].value].join(' ').trim() || EAN[1].value;
       if (!q) { lookupNote.textContent = tr('Enter a wine name, article number or barcode'); return; }
       qIn.value = q;
       searchBtn.disabled = true; matches.replaceChildren(); lookupNote.textContent = tr('Searching…');
-      api('POST', 'api/plus/lookup', {query:q, vintage:nv ? 'NV' : yearIn.value, volume:SZ[1].value, ean:EAN[1].value, web:!!cfg.webLookup}).then(function(d) {
+      api('POST', 'api/plus/lookup', {query:q, vintage:nv ? 'NV' : yearIn.value, volume:SZ[1].value, ean:EAN[1].value, web:!!cfg.webLookup, forceWeb:!!forceWeb}).then(function(d) {
         lookupNote.textContent = d.warning || (d.candidates.length ? tr('Choose the exact wine. Nothing is saved yet.') : tr('No match. Edit the search or enter the details yourself.'));
+        if (typeof d.webAvailable === 'boolean') cfg.webLookup = d.webAvailable;
         if (!d.candidates.length && !cfg.webLookup) lookupNote.textContent += ' ' + tr('Online lookup is not configured.');
+        if (d.searchMode === 'local' && d.candidates.length) {
+          lookupNote.textContent += ' ' + tr('Found locally — no paid web search.');
+          if (cfg.webLookup) matches.appendChild(h('button',{type:'button','class':'btn',text:'Search online too (API cost)',onclick:function(){lookup(true,true);}}));
+        }
+        if (d.searchMode === 'cache') lookupNote.textContent += ' ' + tr('Reused earlier search.');
         d.candidates.forEach(function(c) {
           var title = c.producer + ' · ' + c.name;
           var detail = [c.vintage == null ? tr('Unknown vintage') : c.vintage, c.volume ? c.volume + ' ml' : tr('Unknown size'), c.varietal, c.color, c.region].filter(Boolean).join(' · ');
@@ -2037,9 +2058,10 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
       h('div', { 'class': 'f' }, h('label', { 'for': 'f_vintage', text: 'Vintage' }), h('div', { 'class': 'two' }, yearIn, nvBtn), cfg.plus ? h('p', {'class':'note',text:'Leave the year blank only if unknown; select Non-vintage only if the bottle says so.'}) : null),
       cfg.plus ? SZ[0] : null,
       adding ? h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'How many bottles?' }), stepper) : null,
+      cfg.plus && adding ? (placesOn() ? placeBox : L[0]) : null,
       h('div', { 'class': 'two' }, PR[0], VA[0]), h('div', { 'class': 'two' }, B[0], E[0]), winHint, photoBox,
       h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'Colour' }), colorSeg), h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'Style' }), styleSeg),
-      h('div', { 'class': 'two' }, C[0], R[0]), h('div', { 'class': 'two' }, A[0], G[0]), placesOn() ? placeBox : L[0], EAN[0],
+      h('div', { 'class': 'two' }, C[0], R[0]), h('div', { 'class': 'two' }, A[0], G[0]), cfg.plus && adding ? null : (placesOn() ? placeBox : L[0]), EAN[0],
       h('div', { 'class': 'f' }, h('label', { 'for': 'f_notes', text: 'Notes' }), N), err);
 
     /* smarter add: reuse what the cellar already knows about this producer */
@@ -2309,12 +2331,37 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     }
     var take = h('button', { type: 'button', 'class': 'btn primary', text: 'Take or choose a photo', onclick: function () { file.click(); } });
     var find = h('button', { type: 'button', 'class': 'btn', text: 'Find a picture online', onclick: function () { busy(find, 'Searching…', function () { return api('POST', 'api/wines/' + r.id + '/image/search'); }); } });
+    var suggestions = h('div',{'class':'f',style:'gap:12px'});
+    var imageAI = cfg.plus && cfg.webLookup ? h('button',{type:'button','class':'btn',text:'Search product images (AI)',onclick:function(){
+      if (!window.confirm(tr('Search the web for product photos? This can incur an additional API charge.'))) return;
+      imageAI.disabled=true; msg.textContent=''; suggestions.replaceChildren(h('p',{'class':'note',text:'Searching…'}));
+      api('POST','api/wines/'+r.id+'/image/suggest').then(function(d){
+        suggestions.replaceChildren();
+        if (!d.images.length) { suggestions.appendChild(h('p',{'class':'note',text:'No product images found. Open the producer source or choose your own picture.'})); return; }
+        suggestions.appendChild(h('p',{'class':'note',text:'Choose the correct bottle and vintage. Search images are not verified; check permission before saving.'}));
+        d.images.forEach(function(c){
+          var chooseBtn = h('button',{type:'button','class':'btn',text:'Use this product picture',disabled:true,onclick:function(){
+            if (!window.confirm(tr('Confirm that this is the correct picture and you have permission to use it.'))) return;
+            busy(chooseBtn,'Saving…',function(){return api('POST','api/wines/'+r.id+'/image/choose',{token:c.token,authorized:true});});
+          }});
+          var imageHost=h('div',{'class':'f'}), im=h('img',{'class':'photo',alt:c.caption || 'Product image suggestion',loading:'lazy',style:'max-height:210px;object-fit:contain;align-self:center;max-width:100%'});
+          im.addEventListener('load',function(){chooseBtn.disabled=false;});
+          im.addEventListener('error',function(){imageHost.replaceChildren(h('p',{'class':'note',text:'Preview unavailable. Open the source instead.'}));});
+          im.src=base+'api/wines/'+r.id+'/image/preview/'+encodeURIComponent(c.token);
+          imageHost.appendChild(im);
+          suggestions.appendChild(h('div',{'class':'card f',style:'box-shadow:none;background:var(--fill)'},imageHost,
+            c.caption?h('p',{'class':'sm',text:c.caption}):null,
+            h('a',{href:c.sourceUrl,target:'_blank',rel:'noopener noreferrer',text:'View source'}),chooseBtn));
+        });
+      }).catch(function(e){suggestions.replaceChildren();msg.textContent=e.message;}).then(function(){imageAI.disabled=false;});
+    }}) : null;
+    var producerLink = cfg.plus && r.raw.lookup && r.raw.lookup.sourceUrl ? h('a',{'class':'btn',href:r.raw.lookup.sourceUrl,target:'_blank',rel:'noopener noreferrer',text:'Open wine source'}) : null;
     function saveFile(f) {
       busy(take, 'Saving…', function () { return shrink(f, 1000).then(function (b) { return api('PUT', 'api/wines/' + r.id + '/image', null, b, 'image/jpeg'); }); });
     }
     file.addEventListener('change', function () { var f = file.files[0]; file.value = ''; if (f) saveFile(f); });
     var rm = r.img ? h('button', { type: 'button', 'class': 'btn danger', text: 'Remove picture', onclick: function () { busy(rm, 'Removing…', function () { return api('DELETE', 'api/wines/' + r.id + '/image'); }); } }) : null;
-    body.appendChild(h('div', { 'class': 'pick' }, take, pasteButton(saveFile, msg), find, rm)); body.appendChild(file);
+    body.appendChild(h('div', { 'class': 'pick' }, take, pasteButton(saveFile, msg), find, imageAI, producerLink, rm)); body.appendChild(suggestions); body.appendChild(file);
     body.appendChild(h('p', { 'class': 'note', text: 'You can also paste an image (Ctrl/⌘+V) or drop an image file on this window.' })); body.appendChild(msg);
     allowDrop(body, saveFile);
     openSheet(wineTitle(r), body);
@@ -3052,6 +3099,8 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     var grid = h('div', { 'class': 'charts' });
     body.appendChild(grid);
     var unit = ' (' + m[0].toLowerCase() + ')';
+    if (cfg.plus) grid.appendChild(card('By colour', null, barList(group(list, function (r) { return r.color; }, val, 0, function (k) { return COLOR_HEX[k]; }), fmt)));
+    if (cfg.plus) grid.appendChild(card('By grape', 'Blends count once for each grape.', barList(group(list, grapeNames, val, 0), fmt, 'var(--chart-3)')));
     if (regionMapOn()) grid.appendChild(mapCard(list, val, fmt, m, card));
     grid.appendChild(card('By region', m[0] + ' per region, top 12', barList(group(list, function (r) { return r.region === 'Unknown' ? null : r.region; }, val, 12), fmt)));
     grid.appendChild(card('By country', m[0] + ' per country', barList(group(list, function (r) { return r.country === 'Unknown' ? null : r.country; }, val, 10), fmt, 'var(--chart-2)')));
@@ -3066,7 +3115,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     var vcols = yrs.map(function (y) { var seg = {}; list.filter(function (r) { return r.vint === y; }).forEach(function (r) { seg[r.color] = (seg[r.color] || 0) + val(r); }); return { label: y === 'NV' ? 'NV' : String(y), seg: seg }; });
     var usedColors = COLOR_ORDER.filter(function (c) { return list.some(function (r) { return r.color === c; }); });
     grid.appendChild(card('By vintage', m[0] + ' per vintage, split by colour', h('div', {}, colChart(vcols, usedColors, function (k) { return COLOR_HEX[k]; }, fmt), legend(usedColors.map(function (c) { return [c, COLOR_HEX[c]]; }))), true));
-    grid.appendChild(card('By grape', m[0] + ' per grape, top 12. Blends count towards each grape.', barList(group(list, grapes, val, 12), fmt, 'var(--chart-3)')));
+    if (!cfg.plus) grid.appendChild(card('By grape', m[0] + ' per grape, top 12. Blends count towards each grape.', barList(group(list, grapeNames, val, 12), fmt, 'var(--chart-3)')));
     grid.appendChild(card('By producer', 'Top 10', barList(group(list, function (r) { return r.producer; }, val, 10), fmt, 'var(--chart-4)')));
     /* drink by year */
     var dy = [], by = {}, order = [];

@@ -851,6 +851,27 @@
   "{0} wines from your current filters": "{0} viner från dina aktuella filter",
   "{0}% of this selection": "{0} % av det här urvalet",
   "€{0} per bottle": "€{0} per flaska",
-  "−{0} bottle": "−{0} flaska"
+  "−{0} bottle": "−{0} flaska",
+  "Free spaces": "Lediga platser",
+  "Found locally — no paid web search.": "Hittades lokalt – ingen betald webbsökning.",
+  "Search online too (API cost)": "Sök även på webben (API-kostnad)",
+  "Reused earlier search.": "Återanvände tidigare sökning.",
+  "Search product images (AI)": "Sök produktbilder (AI)",
+  "Search the web for product photos? This can incur an additional API charge.": "Söka på webben efter produktbilder? Det kan medföra en extra API-kostnad.",
+  "No product images found. Open the producer source or choose your own picture.": "Inga produktbilder hittades. Öppna producentens källa eller välj en egen bild.",
+  "Choose the correct bottle and vintage. Search images are not verified; check permission before saving.": "Välj rätt flaska och årgång. Bildträffarna är inte verifierade; kontrollera att du får använda bilden innan du sparar.",
+  "Use this product picture": "Använd denna produktbild",
+  "Confirm that this is the correct picture and you have permission to use it.": "Bekräfta att det är rätt bild och att du har rätt att använda den.",
+  "Product image suggestion": "Förslag på produktbild",
+  "Preview unavailable. Open the source instead.": "Förhandsvisning saknas. Öppna källan i stället.",
+  "Open wine source": "Öppna vinkällan",
+  "No drinking window": "Inget drickfönster",
+  "Best to wait": "Bör lagras",
+  "No bottles in the cellar.": "Inga flaskor i källaren.",
+  "By colour": "Efter färg",
+  "Blends count once for each grape.": "En blandning räknas en gång för varje druva.",
+  "There are not that many unplaced bottles left": "Det finns inte så många flaskor utan lagerplats.",
+  "Search these wines": "Sök bland vinerna",
+  "Search wines to drink": "Sök vin att öppna"
  }
 }

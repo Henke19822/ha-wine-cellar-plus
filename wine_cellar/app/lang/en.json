@@ -852,6 +852,27 @@
   "{0} wines from your current filters": "{0} wines from your current filters",
   "{0}% of this selection": "{0}% of this selection",
   "€{0} per bottle": "€{0} per bottle",
-  "−{0} bottle": "−{0} bottle"
+  "−{0} bottle": "−{0} bottle",
+  "Free spaces": "Free spaces",
+  "Found locally — no paid web search.": "Found locally — no paid web search.",
+  "Search online too (API cost)": "Search online too (API cost)",
+  "Reused earlier search.": "Reused earlier search.",
+  "Search product images (AI)": "Search product images (AI)",
+  "Search the web for product photos? This can incur an additional API charge.": "Search the web for product photos? This can incur an additional API charge.",
+  "No product images found. Open the producer source or choose your own picture.": "No product images found. Open the producer source or choose your own picture.",
+  "Choose the correct bottle and vintage. Search images are not verified; check permission before saving.": "Choose the correct bottle and vintage. Search images are not verified; check permission before saving.",
+  "Use this product picture": "Use this product picture",
+  "Confirm that this is the correct picture and you have permission to use it.": "Confirm that this is the correct picture and you have permission to use it.",
+  "Product image suggestion": "Product image suggestion",
+  "Preview unavailable. Open the source instead.": "Preview unavailable. Open the source instead.",
+  "Open wine source": "Open wine source",
+  "No drinking window": "No drinking window",
+  "Best to wait": "Best to wait",
+  "No bottles in the cellar.": "No bottles in the cellar.",
+  "By colour": "By colour",
+  "Blends count once for each grape.": "Blends count once for each grape.",
+  "There are not that many unplaced bottles left": "There are not that many unplaced bottles left",
+  "Search these wines": "Search these wines",
+  "Search wines to drink": "Search wines to drink"
  }
 }

@@ -1,16 +1,19 @@
 # Wine Cellar Plus for Home Assistant
 
-**Preview 0.1.0** — an independently maintained fork of [Niklas Schwarz's Wine Cellar](https://github.com/niklasschwarz-sketch/ha-wine-cellar), licensed under Apache-2.0. The original interface and stock functionality remain the foundation.
+**Preview 0.1.1** — an independently maintained fork of [Niklas Schwarz's Wine Cellar](https://github.com/niklasschwarz-sketch/ha-wine-cellar), licensed under Apache-2.0. The original interface and stock functionality remain the foundation.
 
 ### What's new
 - Identify wines by name, barcode, label photo or Systembolaget link. Choose between candidate vintages and formats; no search silently adds wine.
 - Optional OpenAI label reading and source-linked web search; local catalogue import for permitted data.
-- Identification photos are temporary and separate from the product image. Automatic images use Open Food Facts; if none match, use a picture you have permission to use.
+- Identification photos are temporary and separate from the product image. Automatic images use Open Food Facts; optional paid product-image search with preview/source, or upload a picture you have permission to use.
 - Five default fridge locations: Displayhylla (6 hard limit), Hylla 2–5 (20+ suggested, no hard limit). Move or swap bottles; swaps are atomic.
-- Home Assistant MQTT summary and active wine sensors, including locations and vintage. No additional MCP server.
+- Open/remove any stocked bottle, with shelf choice and optional tasting notes; in-app statistics for colour, grape and origin.
+- Home Assistant MQTT summary and active wine sensors, including locations, vintage, colour counts and grape composition counts. No additional MCP server.
 
 ### Install / test
-After this preview is merged into your fork's main branch, add **https://github.com/Henke19822/ha-wine-cellar-plus** in Home Assistant Settings → Apps (Add-ons) → App store → Repositories. Install **Wine Cellar Plus**. It uses a separate app slug and database; keep the original app installed until you are satisfied.
+For the preview, add **https://github.com/Henke19822/ha-wine-cellar-plus#plus-v0.1** in Home Assistant Settings → Apps (Add-ons) → App store → Repositories. Install **Wine Cellar Plus**. It uses a separate app slug and database; keep the original app installed until you are satisfied.
+
+If already installed from the preview branch, refresh the app store and update in place; do not uninstall or change the repository URL. Back up the cellar first.
 
 See [PLUS.md](PLUS.md) for smart lookup setup, caveats, permitted catalogue format, privacy and test instructions.
 

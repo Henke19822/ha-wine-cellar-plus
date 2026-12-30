@@ -45,12 +45,23 @@ with tempfile.TemporaryDirectory() as td:
             card.get_by_role("button",name="Use this wine").click()
             expect(page.locator("#f_vintage")).to_have_value("2020")
             expect(page.locator("#f_size")).to_have_value("750")
+            assert page.evaluate("!!(document.querySelector('#f_place').compareDocumentPosition(document.querySelector('#f_price')) & Node.DOCUMENT_POSITION_FOLLOWING)")
             page.locator("#f_place").select_option(label="Displayhylla")
             page.get_by_role("button",name="Add to cellar",exact=True).click()
             page.wait_for_selector("dialog[open]",state="hidden")
             wines=page.request.get(url+"api/wines").json()["wines"]
             assert len(wines)==1 and wines[0]["vintage"]==2020 and wines[0]["size"]=="750 ml"
             assert wines[0]["img"] is None
+            page.click("#dkStats")
+            expect(page.locator("#stats")).to_contain_text("By colour")
+            expect(page.locator("#stats")).to_contain_text("By grape")
+            page.locator("#stats").get_by_role("button", name="Close", exact=True).click()
+            page.click("#dkDrink")
+            page.get_by_role("button", name="Open a bottle of 2020 Test Estate · Reserve").click()
+            page.get_by_role("button",name="Log it",exact=True).click()
+            page.wait_for_selector("dialog[open]",state="hidden")
+            wines=page.request.get(url+"api/wines").json()["wines"]
+            assert wines[0]["quantity"]==0 and not wines[0]["stock"]
             assert not errors, errors
             browser.close()
     finally:

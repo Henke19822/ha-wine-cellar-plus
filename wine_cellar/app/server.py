@@ -29,12 +29,14 @@ import drink  # noqa: E402
 import mqtt  # noqa: E402
 import pairing  # noqa: E402
 import plus_lookup  # noqa: E402
+import plus_images  # noqa: E402
+import secrets
 
 # Wine Cellar Plus modifications, 2026-12-30. Apache-2.0.
 PLUS = os.environ.get("WINE_CELLAR_PLUS", "0") == "1"
 MQTT_PREFIX = "wine_cellar_plus" if PLUS else "wine_cellar"
 
-VERSION = "0.1.0"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
+VERSION = "0.1.1"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
 
 DB_TYPE = os.environ.get("DB_TYPE", "postgres")
 PORT = int(os.environ.get("PORT", "8099"))
@@ -371,6 +373,7 @@ class DB:
                 if "duplicate" not in str(e).lower():
                     raise
         self.run("CREATE TABLE IF NOT EXISTS wc_plus_catalog (k TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+        self.run("CREATE TABLE IF NOT EXISTS wc_plus_lookup_cache (k TEXT PRIMARY KEY, stamp INTEGER NOT NULL, payload TEXT NOT NULL)")
         self.drop_old_racks()
         make_views()
 
@@ -438,12 +441,28 @@ def wine_lookup(data):
         candidates.extend(json.loads(r["payload"]) for r in catalog)
         local = plus_lookup.ranked(candidates, q, year, size)
         warning = ""
-        if data.get("web") and plus_lookup.web_available():
+        mode = "local"
+        # Do not pay for another lookup just because a wine was found locally.
+        # The user can explicitly broaden a local search to find other vintages.
+        if data.get("web") and plus_lookup.web_available() and (not local or data.get("forceWeb") is True):
             try:
-                local = plus_lookup.ranked(local + plus_lookup.web_search(q, year, size), q, year, size, limit=12)
+                key = plus_lookup.cache_key(q, year, size)
+                stamp = int(time.time())
+                hit = db.run("SELECT payload FROM wc_plus_lookup_cache WHERE k = ? AND stamp >= ?", (key, stamp-30*86400), fetch="one")
+                if hit:
+                    remote = json.loads(hit["payload"])
+                    mode = "cache"
+                else:
+                    remote = plus_lookup.web_search(q, year, size)
+                    mode = "web"
+                    if remote:
+                        db.run("INSERT INTO wc_plus_lookup_cache (k, stamp, payload) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET stamp=excluded.stamp, payload=excluded.payload",
+                               (key, stamp, json.dumps(remote, ensure_ascii=False)))
+                        db.run("DELETE FROM wc_plus_lookup_cache WHERE k NOT IN (SELECT k FROM wc_plus_lookup_cache ORDER BY stamp DESC, k LIMIT 200)")
+                local = plus_lookup.ranked(local + remote, q, year, size, limit=12)
             except plus_lookup.LookupError as e:
                 warning = str(e)
-        return {"candidates": local, "webAvailable": plus_lookup.web_available(),
+        return {"candidates": local, "webAvailable": plus_lookup.web_available(), "searchMode": mode,
                 "requiresConfirmation": True, "warning": warning}
     except plus_lookup.LookupError as e:
         raise ApiError(400, str(e))
@@ -766,6 +785,9 @@ def adjust_wine(wid, data):
     newq = (r["quantity"] or 0) + delta
     if newq < 0:
         raise ApiError(409, "There are not that many bottles left")
+    if data.get("unplaced") is True and delta < 0:
+        if place is not None or (r["quantity"] or 0) - sum(x["qty"] for x in stock_of(wid)) < -delta:
+            raise ApiError(409, "There are not that many unplaced bottles left")
     if place is not None and delta < 0:
         row = _stock_row(wid, place)
         if not row or row["qty"] < -delta:
@@ -1796,6 +1818,9 @@ def drink_groups(year=None):
     """Wines in stock that are in the last year of their window, and wines that are past it."""
     year = year or drink.this_year()
     soon, past = [], []
+    grapes = {}
+    if PLUS:
+        out.update(red=0, white=0, rose=0, sparkling=0)
     for r in db.run("SELECT * FROM wc_wines WHERE quantity > 0", fetch="all"):
         s = drink.status(r.get("begin_consume"), r.get("end_consume"), year)
         if s == "soon":
@@ -1900,6 +1925,13 @@ HA_SENSORS = [
     ("hold", "Hold", "mdi:timer-sand", "bottles"),
     ("value", "Estimated value", "mdi:cash-multiple", "$"),
 ]
+if PLUS:
+    HA_SENSORS.extend([
+        ("red", "Red wine", "mdi:glass-wine", "bottles"),
+        ("white", "White wine", "mdi:glass-wine", "bottles"),
+        ("rose", "Rosé wine", "mdi:glass-wine", "bottles"),
+        ("sparkling", "Sparkling wine", "mdi:glass-wine", "bottles"),
+    ])
 SENSOR_LISTS = {"drink_soon": "soonWines", "past_peak": "pastWines"}
 STATE_TOPIC = MQTT_PREFIX + "/state"
 LIST_TOPIC = MQTT_PREFIX + "/list/%s"
@@ -1916,16 +1948,39 @@ def sensors_enabled():
         return False
 
 
+def grape_names(value):
+    """Count each named grape once per bottle, preserving the original blend text."""
+    value = re.sub(r"\d+(?:[.,]\d+)?\s*%", "", value or "")
+    names = {}
+    for part in re.split(r"[,;·]", value):
+        name = part.replace("()", "").strip()
+        if name:
+            names.setdefault(name.casefold(), name)
+    return names
+
+
 def cellar_numbers():
     year = drink.this_year()
     out = {"bottles": 0, "wines": 0, "ready": 0, "drink_soon": 0, "past_peak": 0, "hold": 0, "value": 0.0}
     soon, past = [], []
+    grapes = {}
+    if PLUS:
+        out.update(red=0, white=0, rose=0, sparkling=0)
     for r in db.run("SELECT * FROM wc_wines WHERE quantity > 0", fetch="all"):
         q = r["quantity"] or 0
         s = drink.status(r.get("begin_consume"), r.get("end_consume"), year)
         out["wines"] += 1
         out["bottles"] += q
         out["value"] += q * (r.get("value") or 0)
+        if PLUS:
+            color = {"Red":"red", "White":"white", "Rosé":"rose"}.get(r["color"])
+            if color:
+                out[color] += q
+            if "Sparkling" in (r.get("type") or ""):
+                out["sparkling"] += q
+            for key, name in grape_names(r.get("varietal")).items():
+                entry = grapes.setdefault(key, {"name":name, "bottles":0})
+                entry["bottles"] += q
         if drink.is_ready(s):
             out["ready"] += q
         if s == "soon":
@@ -1942,6 +1997,8 @@ def cellar_numbers():
     past.sort(key=lambda r: (-(r.get("end_consume") or 0), label_of(r).lower()))
     out["soonWines"] = [_line(r) for r in soon[:20]]
     out["pastWines"] = [_line(r) for r in past[:20]]
+    if PLUS:
+        out["byGrape"] = sorted(grapes.values(), key=lambda x:(-x["bottles"],x["name"].casefold()))[:30]
     return out
 
 
@@ -1970,7 +2027,7 @@ def _sensor_discovery(unit):
                "icon": icon, "state_class": "measurement", "unit_of_measurement": unit if u == "$" else u, "device": dev}
         if PLUS:
             cfg["default_entity_id"] = "sensor." + MQTT_PREFIX + "_" + key
-        if key in SENSOR_LISTS:
+        if key in SENSOR_LISTS or (PLUS and key == "bottles"):
             cfg["json_attributes_topic"] = LIST_TOPIC % key
         msgs.append((DISCOVERY_TOPIC % key, json.dumps(cfg), True))
     return msgs
@@ -2039,6 +2096,7 @@ def ha_sensors_publish(force=False):
             msgs.append((LIST_TOPIC % key, json.dumps({"wines": num[field]}), True))
         current = set()
         if PLUS:
+            msgs.append((LIST_TOPIC % "bottles", json.dumps({"by_grape":num["byGrape"]}, ensure_ascii=False), True))
             wine_msgs, current = _wine_sensor_messages([w for w in list_wines() if w["quantity"] > 0], announce)
             msgs.extend(wine_msgs)
         try:
@@ -2058,6 +2116,7 @@ def ha_sensors_remove():
     with _sensors_lock:
         _sensors.update(sent=False, hash="", unit="")
         if PLUS:
+            msgs.append((LIST_TOPIC % "bottles", b"", True))
             extra, _ = _wine_sensor_messages([], False)
             msgs.extend(extra)
         _publish(msgs)
@@ -2506,6 +2565,10 @@ def pick_product(w, products):
         if not name_fits(w, hay):
             continue
         if PLUS:
+            required = set(tokens(w.get("wine"))) - set(ptoks_all) - STOP - GENERIC
+            required = {t for t in required if not t.isdigit()}
+            if required and not required <= hay:
+                continue
             actual = plus_lookup.volume(p.get("quantity"))
             expected = plus_lookup.volume(w.get("size"))
             if actual and expected and actual != expected:
@@ -2537,7 +2600,7 @@ def off_search(w):
         if qtext and qtext not in queries:
             queries.append(qtext)
     for qtext in queries[:2]:
-        data = product_query("/cgi/search.pl?search_terms=%s&search_simple=1&action=process&json=1&page_size=12&fields=%s" % (quote(qtext[:120]), FIELDS))
+        data = product_query("/cgi/search.pl?search_terms=%s&search_simple=1&action=process&json=1&page_size=12&fields=%s" % (quote(qtext[:120]), FIELDS + (",quantity" if PLUS else "")))
         best = pick_product(w, data.get("products") or [])
         if best:
             return best[1], best[2]
@@ -2570,8 +2633,10 @@ def find_picture(wid, force=False):
     if not hit:
         hit = off_search(w)
     if not hit:
-        if not cur or cur["source"] in ("none",):
-            save_image(wid, None, "none")
+        with db.lock:
+            current = db.run("SELECT source FROM wc_images WHERE wine_id = ?", (wid,), fetch="one")
+            if (not current or current["source"] == "none") and db.run("SELECT id FROM wc_wines WHERE id = ?", (wid,), fetch="one"):
+                save_image(wid, None, "none")
         return False
     p, img_url = hit
     data = http_get(img_url)
@@ -2586,6 +2651,74 @@ def find_picture(wid, force=False):
             return False
         save_image(wid, data, "web", IMG_API + "/product/" + quote(str(p.get("code") or "")), "Open Food Facts (CC BY-SA)")
     return True
+
+
+# Search result image candidates are temporary and bound to the exact saved wine.
+# No URL supplied by the browser is ever fetched.
+_image_candidates = {}
+_image_candidates_lock = threading.RLock()
+
+
+def _wine_image_identity(w):
+    return tuple(str(w.get(k) or "") for k in ("producer","wine","vintage","vintage_unknown","size","color","type"))
+
+
+def suggest_product_images(wid):
+    if not PLUS:
+        raise ApiError(404, "Not found")
+    w = get_wine(wid)
+    try:
+        results = plus_lookup.image_search(w)
+    except plus_lookup.LookupError as e:
+        raise ApiError(502, str(e))
+    identity = _wine_image_identity(w)
+    stamp = time.monotonic()
+    out = []
+    with _image_candidates_lock:
+        for token in list(_image_candidates):
+            if _image_candidates[token]["expires"] <= stamp:
+                del _image_candidates[token]
+        for r in results:
+            token = secrets.token_urlsafe(24)
+            _image_candidates[token] = {"wid":wid,"identity":identity,"expires":stamp+3600,**r}
+            out.append({"token":token,"sourceUrl":r["sourceUrl"],"caption":r["caption"]})
+        while len(_image_candidates) > 25:
+            del _image_candidates[next(iter(_image_candidates))]
+    return {"images":out, "requiresConfirmation":True}
+
+
+def product_image_candidate(wid, token):
+    if not PLUS or not re.fullmatch(r"[A-Za-z0-9_-]{20,50}", str(token or "")):
+        raise ApiError(404, "Image suggestion not found.")
+    w = get_wine(wid)
+    with _image_candidates_lock:
+        candidate = _image_candidates.get(token)
+        if not candidate or candidate["wid"] != wid or candidate["expires"] < time.monotonic() or candidate["identity"] != _wine_image_identity(w):
+            raise ApiError(404, "Image suggestion expired or the wine has changed. Search again.")
+        if "data" in candidate:
+            return candidate
+        url = candidate["imageUrl"]
+    try:
+        data, mime = plus_images.download(url)
+    except plus_images.ImageError as e:
+        raise ApiError(502, str(e))
+    with _image_candidates_lock:
+        if _image_candidates.get(token) is not candidate:
+            raise ApiError(404, "Image suggestion expired. Search again.")
+        candidate.update(data=data, mime=mime)
+        return candidate
+
+
+def choose_product_image(wid, data):
+    if data.get("authorized") is not True:
+        raise ApiError(400, "Confirm that this is the correct picture and you have permission to use it.")
+    c = product_image_candidate(wid, data.get("token"))
+    with db.lock:
+        if c["identity"] != _wine_image_identity(get_wine(wid)):
+            raise ApiError(409, "The wine has changed. Search again.")
+        source = c["sourceUrl"]
+        save_image(wid, c["data"], "web", source, urlparse(source).hostname or "Web image")
+        return wine_json(get_wine(wid))
 
 
 def lookup_ean(ean):
@@ -3264,6 +3397,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, upload_image(wid, self._body()))
                 if method == "DELETE":
                     return self._send(200, remove_image(wid))
+            if len(parts) == 4 and parts[2:4] == ["image","suggest"] and method == "POST":
+                return self._send(200, suggest_product_images(wid))
+            if len(parts) == 5 and parts[2:4] == ["image","preview"] and method == "GET":
+                c = product_image_candidate(wid, parts[4])
+                return self._send(200, c["data"], c["mime"])
+            if len(parts) == 4 and parts[2:4] == ["image","choose"] and method == "POST":
+                return self._send(200, choose_product_image(wid, self._json()))
             if len(parts) == 4 and parts[2] == "image" and parts[3] == "search" and method == "POST":
                 get_wine(wid)
                 try:
