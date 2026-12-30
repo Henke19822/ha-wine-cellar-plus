@@ -32,6 +32,10 @@ configuration:
     name: Brave Search API key (optional)
     description: >-
       Uses Brave image search instead of OpenAI for product photos. Only wine name, producer and appellation are sent. Search plan required; separate charges may apply. Results are temporary; only original-source photos you have permission to use may be saved.
+  window_ai_entity:
+    name: Home Assistant AI task for estimated drinking windows
+    description: >-
+      Defaults to ai_task.google_ai_task. Select an existing ai_task entity, or leave empty to disable. Only wine details are sent for estimated windows; never generates ratings. Usage depends on your HA AI provider plan.
   web_lookup:
     name: Look up wine information on the web
     description: Sends wine identity, vintage and barcode to OpenAI for sourced suggestions. Off by default.

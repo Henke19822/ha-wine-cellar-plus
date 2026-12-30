@@ -8,6 +8,8 @@ if bashio::config.false 'auto_images'; then export AUTO_IMAGES=0; else export AU
 export WINE_CELLAR_PLUS=1
 export AUTO_PRICES=0
 export PLUS_WEB_LOOKUP=0
+export WINDOW_AI_ENTITY="$(bashio::config 'window_ai_entity')"
+if [[ "$WINDOW_AI_ENTITY" == "null" ]]; then export WINDOW_AI_ENTITY=ai_task.google_ai_task; fi
 if bashio::config.true 'web_lookup'; then export PLUS_WEB_LOOKUP=1; fi
 if bashio::config.has_value 'openai_lookup_key'; then export OPENAI_LOOKUP_KEY="$(bashio::config 'openai_lookup_key')"; fi
 if bashio::config.has_value 'brave_image_key'; then export BRAVE_IMAGE_KEY="$(bashio::config 'brave_image_key')"; fi

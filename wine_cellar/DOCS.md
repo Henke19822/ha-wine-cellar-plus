@@ -1,9 +1,10 @@
-# Wine Cellar Plus — preview 0.1.4
+# Wine Cellar Plus — preview 0.1.5
 
 This app is a separate Apache-2.0 fork of Niklas Schwarz's Wine Cellar.
 See [Plus setup and limitations](https://github.com/Henke19822/ha-wine-cellar-plus/blob/plus-v0.1/PLUS.md).
 Install alongside the original; no existing data is migrated automatically.
 Use the Configuration tab to set your optional OpenAI API key/model and enable web lookup. For dedicated image search, optionally add your own `brave_image_key` (Brave Search plan with Image Search); it replaces OpenAI image queries, not wine lookups. The add-wine image-search checkbox starts checked; uncheck it to avoid a potential search charge. See PLUS.md for privacy, source permissions and limitations.
+Optionally use the existing HA AI Task integration for missing drinking windows (configuration `window_ai_entity`, defaults to `ai_task.google_ai_task`; empty disables). Estimates stay separately marked; they never generate ratings and do not overwrite existing windows. See PLUS.md for score sources and cost controls.
 The old Systembolaget mirror is disabled. Identification photos are never stored as presentation images in the new registration flow.
 Enabling web lookup and/or a cloud label reader sends the relevant query or photo to the configured provider and can incur separate API costs.
 

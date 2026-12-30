@@ -32,6 +32,10 @@ configuration:
     name: Brave Search API-nyckel (valfritt)
     description: >-
       Använder Brave bildsökning i stället för OpenAI för produktbilder. Bara vinets namn, producent och ursprungsbeteckning skickas. Kräver Search-plan; separat kostnad kan tillkomma. Sökresultaten är tillfälliga; spara endast originalbilder du har rätt att använda.
+  window_ai_entity:
+    name: AI-uppgift i Home Assistant för uppskattade drickfönster
+    description: >-
+      Förvalt är ai_task.google_ai_task. Ange en befintlig ai_task-entitet eller lämna tomt för att stänga av. Endast vinuppgifter skickas för bedömning av drickfönster; aldrig betyg. Kostnaden beror på din befintliga AI-tjänsts prisplan.
   web_lookup:
     name: Sök vinuppgifter på webben
     description: Skickar vinets namn, årgång och eventuell streckkod till OpenAI för källbelagda förslag. Avstängt som standard.

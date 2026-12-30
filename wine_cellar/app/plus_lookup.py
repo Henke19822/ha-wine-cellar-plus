@@ -119,18 +119,35 @@ def assessment_fields(r, year, source, allowed_urls=None):
         if isinstance(b, int) and isinstance(e, int) and year <= b <= e <= 2199 and u:
             out = {"from":b,"until":e,"sourceUrl":u}
     reviews, seen = [], set()
-    for review in (r.get("criticScores") or [])[:8] if isinstance(r.get("criticScores"),list) else []:
+    for review in (r.get("criticScores") or [])[:12] if isinstance(r.get("criticScores"),list) else []:
         if not isinstance(review,dict):
             continue
         name, url = text(review.get("source"),80), checked_url(review.get("url"))
-        score = number(review.get("score"),1,100)
-        if str(review.get("scale")) != "100" or not name or not url or score is None:
+        scale = next((n for n in (5,10,20,100) if str(review.get("scale")) == str(n)), None)
+        score = number(review.get("score"),0,scale) if scale and not isinstance(review.get("score"),bool) else None
+        kind = review.get("kind","critic")
+        if not name or not url or score is None or kind not in ("critic","community"):
             continue
-        key = (name.casefold(),score,url)
+        # A retrieved URL is not itself proof of a rating. Require the exact
+        # edition and a short literal score representation for web suggestions,
+        # then ask the user to confirm the source before import.
+        if source == "web" and allowed_urls is not None:
+            if vintage(review.get("vintage")) != year:
+                continue
+            raw = text(review.get("scoreText"),60).replace(",",".")
+            m = re.fullmatch(r"(\d+(?:\.\d+)?)(?:\s*(?:/|out of|av)\s*(\d+))?(?:\s*(?:points?|poäng|p))?",raw,re.I)
+            if not m or float(m[1]) != score or (m[2] and int(m[2]) != scale):
+                continue
+        if review.get("vintage") is not None and vintage(review.get("vintage")) != year:
+            continue
+        if review.get("volume") is not None and volume(review["volume"]) and volume(r.get("volume") or r.get("size")) and volume(review["volume"]) != volume(r.get("volume") or r.get("size")):
+            continue
+        # Don't count a syndicated review again just because it has a new link.
+        key = (kind,folded(name))
         if key not in seen:
-            reviews.append({"source":name,"score":score,"scale":100,"url":url})
+            reviews.append({"source":name,"score":score,"scale":scale,"kind":kind,"url":url})
             seen.add(key)
-        if len(reviews) >= 4:
+        if len(reviews) >= 8:
             break
     return out, reviews
 
@@ -296,9 +313,9 @@ def _output(doc):
                 continue
         raise LookupError("Could not read the structured answer from the lookup provider.")
 
-def cache_key(q, year=None, size=None):
+def cache_key(q, year=None, size=None, assessment=False):
     query = {"name":folded(q.get("query")), "article":q.get("article"), "ean":q.get("ean"),
-             "observed_vintage":year, "observed_volume_ml":size, "model":MODEL, "schema":3}
+             "observed_vintage":year, "observed_volume_ml":size, "model":MODEL, "schema":4, "assessment":assessment}
     return hashlib.sha256(json.dumps(query,sort_keys=True).encode()).hexdigest()
 
 
@@ -310,11 +327,11 @@ def _consume_budget():
     _calls.append(stamp)
 
 
-def web_search(q, year=None, size=None):
+def web_search(q, year=None, size=None, assessment=False):
     if not web_available():
         return []
     query = {"name":q.get("query"),"article":q.get("article"),"ean":q.get("ean"),"observed_vintage":year,"observed_volume_ml":size}
-    key = cache_key(q, year, size)
+    key = cache_key(q, year, size, assessment)
     with _lock:
         now = time.time()
         hit = _cache.get(key)
@@ -329,13 +346,17 @@ def web_search(q, year=None, size=None):
                  "Each object: producer, name (cuvée only), vintage (integer or explicit NV, otherwise null), volume (ml), color (Red, White or Rosé), style (Dry, Off-dry, Sparkling, Sweet), "
                  "country, region, appellation, varietal, abv, taste (short original paraphrase), usage, article, ean, sourceUrl (exact cited HTTPS URL), sourceName. "
                  "Also include drinkWindow {from,until,sourceUrl} ONLY if an explicit full drinking interval for this precise vintage is published; no inferred years, ageing potential or open-ended claims converted into a window. "
-                 "Include criticScores array (max 4): {source (named critic/publication),score,scale (100),url (exact cited source)} ONLY for explicit native 100-point scores for this vintage, published by the critic, winery or authorized importer. Never convert scales, average scores, quote reviews, or use undocumented scores. "
-                 "Each assessment requires its own cited URL. If none are available, use null and an empty array, respectively. "
+                 "For assessments also look for public critic/publication pages (e.g. Munskankarna, Wine Enthusiast), winery, importer and authorized retailer pages that openly attribute specific critic ratings. Respect site terms, paywalls and access controls; no blocked sites or copying review texts. "
+                 "Include criticScores array (max 8): {source (named critic/reviewer or community publication),kind (critic or community),score (original number),scale (5,10,20 or 100),scoreText (short exact printed numeric score, e.g. 91/100 or 12,5),vintage (explicit reviewed year),volume (ml if stated, else null),url (exact retrieved citation)}. "
+                 "Only explicit published scores for the precise vintage and format; never invent, infer, convert or average them, and do not duplicate syndicated scores. If a number, original scale, vintage or source is not stated, omit that review. Distinguish consumer ratings from critics. "
+                 "Each assessment requires its own cited URL. No quotes other than the short numeric score. If none are available, use null and an empty array, respectively. "
                  "All uncertain values null; preserve differences between wine variants and vintages. Only give information stated by the cited source "
                  "for that precise edition; do not infer grape composition or vintage from a reused product number. No results is an empty array. No markdown.")
+        if assessment:
+            rules += " This request is specifically for the saved wine's exact vintage. Prioritize a wider targeted search for published critic scores, including 20-point scores and cited drinking windows, using diverse permitted sources. Return one matching candidate if found, including all distinct sourced ratings and the explicit drinking window if available. Do not substitute other vintages or bottle sizes."
         doc = _responses({"model":MODEL,"store":False,"instructions":rules,"input":json.dumps(query,ensure_ascii=False),
                           "reasoning":{"effort":"low"},"tools":[{"type":"web_search","search_context_size":"low","filters":{"blocked_domains":list(BLOCKED)}}],
-                          "tool_choice":"required","include":["web_search_call.action.sources"],"max_tool_calls":MAX_SEARCH_TOOL_CALLS,"max_output_tokens":2800})
+                          "tool_choice":"required","include":["web_search_call.action.sources"],"max_tool_calls":MAX_SEARCH_TOOL_CALLS,"max_output_tokens":3300 if assessment else 2800})
         obj, urls = _output(doc)
         raw = obj.get("candidates") if isinstance(obj,dict) else []
         cand = [normalize(x,"web",urls) for x in raw[:8]] if isinstance(raw,list) else []

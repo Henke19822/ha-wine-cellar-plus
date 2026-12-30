@@ -338,9 +338,14 @@ class PlusTests(unittest.TestCase):
         def candidate(year):
             return dict(producer="Test Estate",name="Alpha",vintage=year,volume=750,color="Red",sourceUrl="https://example.com/wine",
                         drinkWindow={"from":2025,"until":2029,"sourceUrl":"https://example.com/window"},
-                        criticScores=[{"source":"Example Critic","score":92,"scale":100,"url":"https://example.com/score"},
-                                      {"source":"Wrong scale","score":18,"scale":20,"url":"https://example.com/score"},
-                                      {"source":"Invented","score":99,"scale":100,"url":"https://invented.example/score"}])
+                        criticScores=[{"source":"Example Critic","score":92,"scale":100,"scoreText":"92/100","vintage":year,"url":"https://example.com/score"},
+                                      {"source":"Another Critic","score":18,"scale":20,"scoreText":"18/20","vintage":year,"url":"https://example.com/score"},
+                                      {"source":"Community Site","score":4,"scale":5,"kind":"community","scoreText":"4/5","vintage":year,"url":"https://example.com/score"},
+                                      {"source":"Invented","score":99,"scale":100,"scoreText":"99/100","vintage":year,"url":"https://invented.example/score"},
+                                      {"source":"Score mismatch","score":98,"scale":100,"scoreText":"88/100","vintage":year,"url":"https://example.com/score"},
+                                      {"source":"Wrong year","score":99,"scale":100,"scoreText":"99/100","vintage":year-1,"url":"https://example.com/score"},
+                                      {"source":"Another Critic","score":18,"scale":20,"scoreText":"18/20","vintage":year,"url":"https://example.com/window"},
+                                      {"source":"Wrong bottle size","score":19,"scale":20,"scoreText":"19/20","vintage":year,"volume":375,"url":"https://example.com/window"}])
         response={"status":"completed","output":[
             {"type":"web_search_call","action":{"sources":[{"url":"https://example.com/wine"},{"url":"https://example.com/window"},{"url":"https://example.com/score"}]}},
             {"type":"message","content":[{"type":"output_text","text":json.dumps({"candidates":[candidate(2023),candidate(2022)]})}]}]}
@@ -351,14 +356,16 @@ class PlusTests(unittest.TestCase):
             self.assertEqual(len(found),1)
             c=found[0]
             self.assertEqual(c["drinkWindow"]["until"],2029)
-            self.assertEqual(len(c["criticScores"]),1)
+            self.assertEqual(len(c["criticScores"]),3)
             with self.assertRaises(s.ApiError): s.apply_assessment(w["id"],{"token":c["token"]})
             out=s.apply_assessment(w["id"],{"token":c["token"],"confirmed":True})
             self.assertEqual((out["begin"],out["end"],out["quantity"]),(2025,2029,2))
             self.assertEqual(out["windowSource"],"https://example.com/window")
-            self.assertEqual(out["criticScore"],{"score":92,"source":"Example Critic"})
+            self.assertEqual(out["criticScore"],{"score":91,"source":"","count":2,"converted":True})
             s.apply_assessment(w["id"],{"token":c["token"],"confirmed":True})
-            self.assertEqual(len(s.list_reviews(w["id"])["reviews"]),1)
+            self.assertEqual(len(s.list_reviews(w["id"])["reviews"]),3)
+            self.assertEqual(s.list_reviews(w["id"])["summary"]["community"]["avg100"],80)
+            self.assertEqual(s.list_reviews(w["id"])["summary"]["critic"]["avg100"],91)
             s.update_wine(w["id"],{"begin":2026,"end":2030,"windowSource":"https://www.wine-searcher.com/find/example/2023#t3"})
             self.assertEqual(s.apply_assessment(w["id"],{"token":c["token"],"confirmed":True})["end"],2030)
             self.assertEqual(s.drink_groups(2029),([],[]))
@@ -375,7 +382,7 @@ class PlusTests(unittest.TestCase):
                        drinkWindow={"from":2025,"until":2029,"sourceUrl":"https://example.com/wine"},
                        criticScores=[{"source":"Test Critic","score":91,"scale":100,"url":"https://example.com/wine"}])
         w=self.wine("Alpha",vintage=2023,lookup=candidate,begin=2025,end=2029,windowSource="https://example.com/wine")
-        self.assertEqual(w["criticScore"],{"score":91,"source":"Test Critic"})
+        self.assertEqual(w["criticScore"],{"score":91,"source":"Test Critic","count":1,"converted":False})
         self.assertEqual(w["windowSource"],"https://example.com/wine")
         other=self.wine("Alpha",vintage=2022,lookup=candidate)
         self.assertIsNone(other["criticScore"])
@@ -386,6 +393,98 @@ class PlusTests(unittest.TestCase):
         with self.assertRaises(s.ApiError): s.update_wine(w["id"],{"windowSource":"javascript:alert(1)"})
         with self.assertRaises(s.ApiError): s.update_wine(w["id"],{"begin":2031})
         self.assertEqual(s.update_wine(w["id"],{"end":2030})["windowSource"],"")
+
+    def test_ha_estimate_only_sends_wine_and_never_ratings(self):
+        from unittest.mock import MagicMock
+        w=self.wine("Alpha",vintage=2020,qty=2,place=self.display,notes="Private notes")
+        s._window_ai_calls.clear()
+        fake={"service_response":{"data":{"from":2022,"until":2029,"reason":"Typical ageing; storage unknown","criticScores":[{"score":99}]}}}
+        reply=MagicMock()
+        reply.__enter__.return_value.read.return_value=json.dumps(fake).encode()
+        with patch.object(s,"HA_TOKEN","test-secret"),patch.object(s,"WINDOW_AI_ENTITY","ai_task.google_ai_task"),patch.object(s.urllib.request,"build_opener") as opener:
+            opener.return_value.open.return_value=reply
+            out=s.estimate_drinking_window(w["id"])
+            self.assertEqual((out["begin"],out["end"],out["quantity"]),(2022,2029,2))
+            self.assertEqual(out["windowEstimate"]["entity"],"ai_task.google_ai_task")
+            self.assertEqual(out["windowEstimate"]["kind"],"estimated")
+            self.assertEqual(out["windowSource"],"")
+            self.assertIsNone(out["criticScore"])
+            req=opener.return_value.open.call_args.args[0]
+            self.assertEqual(req.full_url,s.HA_API+"/services/ai_task/generate_data?return_response")
+            self.assertEqual(req.get_header("Authorization"),"Bearer test-secret")
+            body=json.loads(req.data)
+            self.assertEqual(body["entity_id"],"ai_task.google_ai_task")
+            self.assertEqual(set(body["structure"]),{"from","until","reason"})
+            self.assertNotIn("Private notes",body["instructions"])
+            self.assertNotIn("test-secret",json.dumps(body))
+            self.assertEqual(s.estimate_drinking_window(w["id"])["windowEstimate"],out["windowEstimate"])
+            opener.return_value.open.assert_called_once()
+        self.assertIn("AI-estimated window",s.drink_digest_text(*s.drink_groups(2029)))
+        s.restore_backup(s.export_json(),"replace")
+        self.assertEqual(s.wine_json(s.get_wine(w["id"]))["windowEstimate"],out["windowEstimate"])
+        s.update_wine(w["id"],{"notes":"new note"})
+        self.assertEqual(s.wine_json(s.get_wine(w["id"]))["windowEstimate"],out["windowEstimate"])
+        self.assertIsNone(s.update_wine(w["id"],{"end":2030})["windowEstimate"])
+
+    def test_estimate_rejects_bad_years_and_protects_manual_or_changed_wine(self):
+        w=self.wine("Alpha",vintage=2020)
+        s._window_ai_calls.clear()
+        with patch.object(s,"HA_TOKEN","test"),patch.object(s,"WINDOW_AI_ENTITY","ai_task.google_ai_task"):
+            for bad in [{"from":2019,"until":2025,"reason":"invalid"},{"from":2022.5,"until":2028,"reason":"invalid"},
+                        {"from":0,"until":0,"reason":"uncertain"},{"from":2025,"until":2020,"reason":"reversed"}]:
+                with patch.object(s,"_ha_window_task",return_value=bad):
+                    with self.assertRaises(s.ApiError): s.estimate_drinking_window(w["id"])
+            self.assertIsNone(s.wine_json(s.get_wine(w["id"]))["end"])
+            def concurrent(ctx):
+                s.update_wine(w["id"],{"begin":2023,"end":2028})
+                return {"from":2022,"until":2029,"reason":"estimate"}
+            with patch.object(s,"_ha_window_task",side_effect=concurrent):
+                out=s.estimate_drinking_window(w["id"])
+                self.assertEqual(out["end"],2028)
+                self.assertIsNone(out["windowEstimate"])
+            other=self.wine("Beta",vintage=2020)
+            def changed(ctx):
+                s.update_wine(other["id"],{"vintage":2021})
+                return {"from":2022,"until":2029,"reason":"estimate"}
+            with patch.object(s,"_ha_window_task",side_effect=changed):
+                with self.assertRaises(s.ApiError): s.estimate_drinking_window(other["id"])
+            self.assertIsNone(s.wine_json(s.get_wine(other["id"]))["begin"])
+            with patch.object(s,"_ha_window_task") as task:
+                s.estimate_drinking_window(w["id"])
+                task.assert_not_called()
+
+    def test_sourced_window_replaces_estimate_and_identity_clears_it(self):
+        w=self.wine("Alpha",vintage=2020)
+        s._window_ai_calls.clear()
+        with patch.object(s,"HA_TOKEN","test"),patch.object(s,"WINDOW_AI_ENTITY","ai_task.google_ai_task"),patch.object(s,"_ha_window_task",return_value={"from":2022,"until":2029,"reason":"Estimate"}):
+            s.estimate_drinking_window(w["id"])
+            other=self.wine("Beta",vintage=2020)
+            s.estimate_drinking_window(other["id"])
+        c=lookup.normalize({"producer":"Test Estate","name":"Alpha","vintage":2020,"volume":750,"color":"Red","sourceUrl":"https://example.com/wine","drinkWindow":{"from":2023,"until":2031,"sourceUrl":"https://example.com/window"}},"web")
+        with patch.object(lookup,"web_available",return_value=True),patch.object(lookup,"web_search",return_value=[c]):
+            a=s.suggest_assessment(w["id"])["suggestions"][0]
+            out=s.apply_assessment(w["id"],{"token":a["token"],"confirmed":True})
+            self.assertEqual(out["end"],2031)
+            self.assertIsNone(out["windowEstimate"])
+            self.assertEqual(out["windowSource"],"https://example.com/window")
+        changed=s.update_wine(other["id"],{"vintage":2021})
+        self.assertIsNone(changed["end"])
+        self.assertIsNone(changed["windowEstimate"])
+
+    def test_upgrade_v014_preserves_wine_image_reviews_and_stock(self):
+        w=self.wine("Alpha",vintage=2023,qty=3,place=self.display)
+        raw=b"\xff\xd8\xfftest"
+        s.save_image(w["id"],raw,"upload")
+        s.add_review(w["id"],{"kind":"critic","source":"Existing Critic","score":18,"scale":20})
+        s.db.run("ALTER TABLE wc_wines DROP COLUMN window_estimate_json")
+        s.db.init_schema()
+        upgraded=s.wine_json(s.get_wine(w["id"]))
+        self.assertEqual(upgraded["quantity"],3)
+        self.assertEqual(upgraded["stock"][0]["qty"],3)
+        self.assertEqual(upgraded["criticScore"]["score"],90)
+        self.assertTrue(upgraded["criticScore"]["converted"])
+        self.assertIsNone(upgraded["windowEstimate"])
+        self.assertEqual(s.get_image(w["id"])[0],raw)
 
     def test_mqtt(self):
         a=self.wine(qty=2,place=self.display)

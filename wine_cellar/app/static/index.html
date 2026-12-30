@@ -1081,7 +1081,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
   }
   function windowText(r) {
     var rng = (r.b && r.e) ? r.b + '–' + r.e : r.b ? 'from ' + r.b : r.e ? 'until ' + r.e : '';
-    return STATUS[r.status].label + (rng ? ' · ' + rng : '');
+    return tr(STATUS[r.status].label) + (rng ? ' · ' + rng : '') + (r.raw.windowEstimate ? ' · '+tr('AI-estimated') : '');
   }
   function windowBar(r) {
     var st = STATUS[r.status], box = h('div', { 'class': 'wbar' }); box.style.setProperty('--st', st.hex);
@@ -1091,6 +1091,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     box.title = windowText(r);
     box.appendChild(h('div', { 'class': 'wtrack' }, h('i', { style: 'width:' + fill + '%' }), h('u', { style: 'left:' + (pct * 100) + '%' })));
     box.appendChild(h('div', { 'class': 'wlab' }, h('b', {}, statusIcon(r.status), st.label), h('span', { text: (r.b || 'now') + ' to ' + (r.e || 'open') })));
+    if (r.raw.windowEstimate) box.appendChild(h('p',{'class':'note',text:'AI-estimated'}));
     return box;
   }
   function valueLine(r) {
@@ -1122,7 +1123,10 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
       add(joinParts('sm', [r.region !== 'Unknown' ? r.region : '', r.appellation || '']));
       add(joinParts('sm', grapes(r).concat([r.style !== 'Dry' ? r.style : '', !placesOn() && r.location ? 'Shelf: ' + r.location : ''])));
       add(placeChips(r));
-      if (cfg.plus && r.raw.criticScore) add(h('p',{'class':'sm'},h('b',{text:r.raw.criticScore.score+'/100'}),' · '+r.raw.criticScore.source));
+      if (cfg.plus && r.raw.criticScore) {
+        var cs = r.raw.criticScore;
+        add(h('p',{'class':'sm'},h('b',{text:cs.score+'/100'}),' · '+(cs.count>1?cs.count+' '+tr('critic scores'):cs.source)+(cs.converted?' · '+tr('Normalized') : '')));
+      }
       b.appendChild(windowBar(r));
       b.appendChild(valueLine(r));
       if (sbOn() && r.sb && r.sb.status === 'ok') add(joinParts('sm', ['Systembolaget ' + sek.format(r.sb.price)]));
@@ -1300,6 +1304,9 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     } else if (sbOn() && r.sb) row('Systembolaget', 'Not in their range, or no close match');
     row('Drinking window', windowText(r));
     if (cfg.plus && r.raw.windowSource) row('Drinking window source', h('a',{href:r.raw.windowSource,target:'_blank',rel:'noopener noreferrer',text:'View source'}));
+    if (cfg.plus && r.raw.windowEstimate) {
+      row('AI-estimated drinking window',h('div',{'class':'f'},h('span',{text:r.raw.windowEstimate.reason}),h('span',{'class':'note',text:r.raw.windowEstimate.entity+' · '+r.raw.windowEstimate.date})));
+    }
     if (!placesOn()) row('Shelf', r.location);
     row('Barcode', r.ean);
     if (cfg.plus) {
@@ -1521,9 +1528,21 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
   }
 
   /* ---------- scores and reviews ---------- */
+  function scoreLabel(v) {
+    var score = v.score+'/'+v.scale;
+    if (v.scale!==100) score += ' → '+Math.round(v.score*1000/v.scale)/10+'/100 ('+tr('Normalized')+')';
+    return score+' · '+v.source+(v.kind==='community'?' · '+tr('Community'):'');
+  }
   function reviewBlock(r) {
     var box = h('div', { 'class': 'f' }), msg = h('div', { 'class': 'err' });
     var suggestions = h('div',{'class':'f'});
+    var estimate = cfg.plus && cfg.windowAi && typeof r.vint==='number' && !r.b && !r.e ? h('button',{type:'button','class':'btn',text:'Estimate and save drinking window (HA AI)',onclick:function(){
+      if (!window.confirm(tr('Estimate the drinking window with your configured Home Assistant AI task? This is not a sourced recommendation.'))) return;
+      estimate.disabled=true; msg.textContent=''; estimate.textContent=tr('Estimating drinking window…');
+      api('POST','api/wines/'+r.id+'/assessment/estimate',{confirmed:true}).then(function(w){
+        setWine(w); render(); openInfoSheet(wineById(r.id)||r);
+      }).catch(function(e){msg.textContent=e.message;estimate.disabled=false;estimate.textContent=tr('Estimate and save drinking window (HA AI)');});
+    }}):null;
     var enrich = cfg.plus && cfg.webLookup ? h('button',{type:'button','class':'btn',text:'Search scores and drinking window (AI)',onclick:function(){
       if (!window.confirm(tr('Search the web for scores and drinking windows? This may incur an API charge.'))) return;
       enrich.disabled = true; msg.textContent=''; suggestions.replaceChildren(h('p',{'class':'note',text:'Searching…'}));
@@ -1533,6 +1552,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
         d.suggestions.forEach(function(a) {
           var win=a.drinkWindow;
           var apply=h('button',{type:'button','class':'btn primary',text:'Save this assessment',onclick:function(){
+            if (!window.confirm(tr('Confirm the scores and exact vintage in the linked sources before saving.'))) return;
             apply.disabled=true;
             api('POST','api/wines/'+r.id+'/assessment/apply',{token:a.token,confirmed:true}).then(function(w){
               setWine(w); render(); openInfoSheet(wineById(r.id)||r);
@@ -1540,28 +1560,27 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
           }});
           suggestions.appendChild(h('div',{'class':'card f',style:'box-shadow:none;background:var(--fill)'},
             win?h('p',{'class':'sm'},tr('Drinking window')+': '+win.from+'–'+win.until,' · ',h('a',{href:win.sourceUrl,target:'_blank',rel:'noopener noreferrer',text:'View source'})):null,
-            (a.criticScores||[]).map(function(v){return h('p',{'class':'sm'},v.score+'/100 · '+v.source,' · ',h('a',{href:v.url,target:'_blank',rel:'noopener noreferrer',text:'View source'}));}),
-            h('p',{'class':'note',text:'Check the sources before saving. An existing drinking window will not be overwritten.'}),apply));
+            (a.criticScores||[]).map(function(v){return h('p',{'class':'sm'},scoreLabel(v),' · ',h('a',{href:v.url,target:'_blank',rel:'noopener noreferrer',text:'View source'}));}),
+            h('p',{'class':'note',text:'Check the sources before saving. A sourced window may replace an AI estimate, never a manually entered or sourced window.'}),apply));
         });
       }).catch(function(e){suggestions.replaceChildren();msg.textContent=e.message;}).then(function(){enrich.disabled=false;});
     }}):null;
     function paint(d) {
       box.replaceChildren();
-      var score = d.reviews.find(function(v){return v.kind==='critic' && v.scale===100 && v.score!=null;});
       var current = wineById(r.id);
       if (current && cfg.plus) {
-        var next = score ? {score:score.score,source:score.source} : null;
+        var next = d.criticScore || null;
         if (JSON.stringify(current.raw.criticScore || null)!==JSON.stringify(next)) { current.raw.criticScore=next;render(); }
       }
       var sm = d.summary, bits = [];
-      if (sm.critic.avg100 != null) bits.push('Critics ' + Math.round(sm.critic.avg100) + '/100 (' + sm.critic.count + ')');
-      if (sm.community.avg100 != null) bits.push('Community ' + Math.round(sm.community.avg100) + '/100 (' + sm.community.count + ')');
+      if (sm.critic.avg100 != null) bits.push(tr('Critics')+' '+sm.critic.avg100+'/100 ('+sm.critic.count+')'+(d.criticScore&&d.criticScore.converted?' · '+tr('Includes normalized scores'):''));
+      if (sm.community.avg100 != null) bits.push(tr('Community')+' '+sm.community.avg100+'/100 ('+sm.community.count+')');
       if (sm.like.percent != null && sm.like.votes >= 3) bits.push('CellarTracker members: ' + pct0(sm.like.percent) + ' like it (' + fmtN(sm.like.votes) + ')');
       box.appendChild(h('div', { 'class': 'note', text: bits.length ? bits.join(' · ') : 'No scores yet.' }));
       d.reviews.forEach(function (v) {
         box.appendChild(h('div', { 'class': 'rv' },
           h('div', { 'class': 'row', style: 'display:flex;gap:8px;align-items:baseline;flex-wrap:wrap' },
-            v.score != null ? h('span', { 'class': 'score', text: v.score + '/' + v.scale }) : null,
+            v.score != null ? h('span', { 'class': 'score', text: v.score + '/' + v.scale + (v.scale!==100?' → '+v.score100+'/100':'') }) : null,
             h('b', { text: v.source }), h('span', { 'class': 'note', text: (v.kind === 'critic' ? 'Critic' : 'Community') + (v.date ? ' · ' + v.date : '') }),
             h('button', { type: 'button', 'class': 'lnk', text: 'Remove', 'aria-label': 'Remove review from ' + v.source, onclick: function () { api('DELETE', 'api/reviews/' + v.id).then(load).catch(function (e) { msg.textContent = e.message; }); } })),
           v.text ? h('div', { text: v.text }) : null,
@@ -1589,7 +1608,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     }
   function load() { return api('GET', 'api/wines/' + r.id + '/reviews').then(paint).catch(function () { box.replaceChildren(h('span', { 'class': 'note', text: 'Scores and reviews are only available in the installed app.' })); }); }
     load();
-    return h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'Scores and reviews' }), enrich, suggestions, box, msg);
+    return h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'Scores and reviews' }), enrich, estimate, suggestions, box, msg);
   }
 
   /* ---------- cellar climate ---------- */
@@ -1965,6 +1984,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     var B = inp('begin', 'Drink from (year)', { type: 'number', inputmode: 'numeric', value: raw && raw.begin ? raw.begin : '' }), E = inp('end', 'Drink until (year)', { type: 'number', inputmode: 'numeric', value: raw && raw.end ? raw.end : '' });
     var WS = inp('windowSource', 'Drinking window source (optional)', {type:'url',value:raw && raw.windowSource || '',maxlength:600,placeholder:'https://…'});
     var autoWindow = null;
+    var estimateAfterAdd = cfg.plus && adding && cfg.windowAi ? h('input',{type:'checkbox',id:'f_estimate_after_add',checked:true}) : null;
 
     var L = inp('location', 'Shelf / location', { value: raw ? raw.location : '', maxlength: 100, placeholder: 'e.g. Rack B, shelf 2' });
     var placeSel = null, placeNote = null, placeBox = null;
@@ -2060,6 +2080,11 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
         B[1].value = autoWindow.from; E[1].value = autoWindow.until; WS[1].value = autoWindow.sourceUrl;
       }
       matches.replaceChildren();
+      if (chosen && chosen.criticScores && chosen.criticScores.length) {
+        matches.appendChild(h('div',{'class':'card f',style:'box-shadow:none;background:var(--fill)'},
+          h('p',{'class':'lab',text:'Scores and reviews'}),
+          chosen.criticScores.map(function(v){return h('p',{'class':'sm'},scoreLabel(v),' · ',h('a',{href:v.url,target:'_blank',rel:'noopener noreferrer',text:'View source'}));})));
+      }
       lookupNote.textContent = tr('Check the vintage, grape and bottle size before saving.') + (c.vintage == null ? ' ' + tr('Vintage not confirmed by the source.') : '');
     }
     function lookup(fromButton, forceWeb) {
@@ -2082,7 +2107,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
           var source = c.source === 'cellar' ? tr('Your cellar') + ' · ' + c.quantity : (c.source === 'catalog' ? tr('Imported catalogue') : tr('AI search suggestion')) + (c.sourceName ? ' · ' + c.sourceName : '');
           var kids = [h('b',{text:title}),h('p',{'class':'sm',text:detail}),h('p',{'class':'sm',text:source}),c.catalogPrice == null ? null : h('p',{'class':'sm',text:sek.format(c.catalogPrice) + (c.asOf ? ' · ' + c.asOf : '')}),
             c.drinkWindow ? h('p',{'class':'sm'},tr('Drinking window')+': '+c.drinkWindow.from+'–'+c.drinkWindow.until,' · ',h('a',{href:c.drinkWindow.sourceUrl,target:'_blank',rel:'noopener noreferrer',text:'View source'})) : null,
-            (c.criticScores || []).map(function(v){return h('p',{'class':'sm'},v.score+'/100 · '+v.source,' · ',h('a',{href:v.url,target:'_blank',rel:'noopener noreferrer',text:'View source'}));}),
+            (c.criticScores || []).map(function(v){return h('p',{'class':'sm'},scoreLabel(v),' · ',h('a',{href:v.url,target:'_blank',rel:'noopener noreferrer',text:'View source'}));}),
             c.sourceUrl ? h('a',{href:c.sourceUrl,target:'_blank',rel:'noopener noreferrer',text:'View source'}) : null,
             h('button',{type:'button','class':'btn',text:'Use this wine',onclick:function(){choose(c);}})];
           matches.appendChild(h('div',{'class':'card f',style:'box-shadow:none;background:var(--fill)'},kids));
@@ -2107,7 +2132,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
       cfg.plus ? SZ[0] : null,
       adding ? h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'How many bottles?' }), stepper) : null,
       cfg.plus && adding ? (placesOn() ? placeBox : L[0]) : null,
-      h('div', { 'class': 'two' }, PR[0], VA[0]), h('div', { 'class': 'two' }, B[0], E[0]), cfg.plus ? WS[0] : null, winHint, photoBox,
+      h('div', { 'class': 'two' }, PR[0], VA[0]), h('div', { 'class': 'two' }, B[0], E[0]), cfg.plus ? WS[0] : null, estimateAfterAdd ? h('label',{'class':'chk'},estimateAfterAdd,' Estimate missing drinking window using Home Assistant AI') : null, winHint, photoBox,
       h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'Colour' }), colorSeg), h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'Style' }), styleSeg),
       h('div', { 'class': 'two' }, C[0], R[0]), h('div', { 'class': 'two' }, A[0], G[0]), cfg.plus && adding ? null : (placesOn() ? placeBox : L[0]), EAN[0],
       h('div', { 'class': 'f' }, h('label', { 'for': 'f_notes', text: 'Notes' }), N), err);
@@ -2256,6 +2281,12 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
             (!chosen.varietal || fold(chosen.varietal) === fold(data.varietal)) &&
             (!chosen.color || chosen.color === color)) data.lookup = chosen;
         else data.lookup = null;
+        // A linked result is only a suggestion; the user must confirm the
+        // actual scores and edition before importing them from web lookup.
+        if (data.lookup && data.lookup.source==='web' && data.lookup.criticScores && data.lookup.criticScores.length &&
+            !window.confirm(tr('Confirm the scores and exact vintage in the linked sources before saving.'))) {
+          data.lookup=Object.assign({},data.lookup,{criticScores:[]});
+        }
         data.windowSource = WS[1].value.trim();
         if (data.windowSource && !WS[1].checkValidity()) { err.textContent=tr('The drinking window source must be a public HTTPS link'); return; }
         if (autoWindow && data.windowSource === autoWindow.sourceUrl && (!data.lookup || String(data.lookup.vintage) !== String(vintageVal))) {
@@ -2312,6 +2343,19 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
       var savedWine = null;
       p.then(uploadPhoto).then(function (w) { savedWine=w; setWine(w); if (placeSel && placeSel.value) rememberPlace(+placeSel.value); return loadCheckins(); }).then(function () { return placesOn() ? loadPlaces() : null; }).then(function () {
         render(); toast(edit ? 'Saved changes' : (ex && String(ex.vint) === String(vintageVal) ? 'Added ' + n + (n === 1 ? ' bottle' : ' bottles') : 'Added ' + prodName));
+        if (estimateAfterAdd && estimateAfterAdd.checked && savedWine && !savedWine.begin && !savedWine.end && typeof savedWine.vintage==='number' && savedWine.vintage<=YEAR) {
+          var estimateId=savedWine.id;
+          api('POST','api/wines/'+estimateId+'/assessment/estimate',{confirmed:true}).then(function(w){
+            var current=wineById(estimateId);
+            if (current && current.raw.producer===w.producer && current.raw.wine===w.wine &&
+                current.raw.vintage===w.vintage && current.raw.size===w.size &&
+                !current.raw.begin && !current.raw.end) {
+              setWine(Object.assign({},current.raw,{begin:w.begin,end:w.end,status:w.status,windowSource:w.windowSource,windowEstimate:w.windowEstimate,updated:w.updated}));
+              render();
+            }
+            if (w.windowEstimate) toast(tr('Estimated drinking window saved.'));
+          }).catch(function(e){toast(tr('Wine saved, but drinking window estimate failed.')+' '+e.message);});
+        }
         if (imageAfterAdd && imageAfterAdd.checked && savedWine && !savedWine.img) {
           openPhotoSheet(wineById(savedWine.id) || norm(savedWine), true);
         } else dlg.close();

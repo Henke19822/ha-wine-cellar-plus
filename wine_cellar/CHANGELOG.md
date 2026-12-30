@@ -1,5 +1,10 @@
 # Changelog
 
+## Plus 0.1.5 (preview)
+- Expand cited wine-assessment search to public critic publications, winery/importer and authorized retailer sources. Require retrieved links, exact vintage and printed scores; keep original scales and deterministic 100-point normalization. Distinguish critic and community averages and suppress syndicated duplicates.
+- Estimate missing drinking windows through the configured Home Assistant AI Task integration (Gemini entity by default). No AI-generated ratings, no extra API key, explicit estimate provenance and validation; existing/manual windows are protected.
+- Automatically estimate after registration when checked; manual estimate action for existing wines. Sourced windows may replace estimates. Preserve provenance in SQLite, app export/restore, MQTT and drink reminders.
+
 ## Plus 0.1.4 (preview)
 - Default to checked image-search option after registration; skip automatic paid lookup for an existing, removed, reusable or successfully matched free picture.
 - Optional dedicated Brave Image Search API key; OpenAI remains the wine lookup provider. No silent fallback, year-independent image query, provider/count diagnostics and bounded original-source previews. Brave lookup results are not persisted; users confirm permission for the chosen original photo.
