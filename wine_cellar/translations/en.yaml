@@ -22,9 +22,23 @@ configuration:
   auto_images:
     name: Look up pictures online
     description: Ask Open Food Facts (a free, open database) for a picture of each wine in stock.
-  systembolaget_prices:
-    name: Systembolaget prices
-    description: Download Systembolaget's public price list once a week and match it to your wines. Off by default.
+  openai_lookup_key:
+    name: OpenAI API key
+    description: Optional. Reads labels using OpenAI; the photo is sent to OpenAI. Separate API charges, not ChatGPT Plus.
+  openai_lookup_model:
+    name: OpenAI model
+    description: A model supporting image input and web search in the Responses API.
+  brave_image_key:
+    name: Brave Search API key (optional)
+    description: >-
+      Uses Brave image search instead of OpenAI for product photos. Only wine name, producer and appellation are sent. Search plan required; separate charges may apply. Results are temporary; only original-source photos you have permission to use may be saved.
+  window_ai_entity:
+    name: Home Assistant AI task for estimated drinking windows
+    description: >-
+      Defaults to ai_task.google_ai_task. Select an existing ai_task entity, or leave empty to disable. Only wine details are sent for estimated windows; never generates ratings. Usage depends on your HA AI provider plan.
+  web_lookup:
+    name: Look up wine information on the web
+    description: Sends wine identity, vintage and barcode to OpenAI for sourced suggestions. Off by default.
   eur_sek_rate:
     name: EUR to SEK rate
     description: Used to turn Systembolaget prices into your currency when you choose Use as current value.

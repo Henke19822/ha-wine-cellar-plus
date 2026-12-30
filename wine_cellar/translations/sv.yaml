@@ -22,9 +22,23 @@ configuration:
   auto_images:
     name: Sök bilder online
     description: Fråga Open Food Facts (en gratis, öppen databas) efter en bild på varje vin i lager.
-  systembolaget_prices:
-    name: Systembolagspriser
-    description: Hämta Systembolagets publika prislista en gång i veckan och matcha den mot dina viner. Avstängt som standard.
+  openai_lookup_key:
+    name: OpenAI API-nyckel
+    description: Valfritt. Läser etiketter med OpenAI; fotot skickas till OpenAI. Separat API-kostnad, inte ChatGPT Plus.
+  openai_lookup_model:
+    name: OpenAI-modell
+    description: Modell som stöder bildinmatning och webbsökning i Responses API.
+  brave_image_key:
+    name: Brave Search API-nyckel (valfritt)
+    description: >-
+      Använder Brave bildsökning i stället för OpenAI för produktbilder. Bara vinets namn, producent och ursprungsbeteckning skickas. Kräver Search-plan; separat kostnad kan tillkomma. Sökresultaten är tillfälliga; spara endast originalbilder du har rätt att använda.
+  window_ai_entity:
+    name: AI-uppgift i Home Assistant för uppskattade drickfönster
+    description: >-
+      Förvalt är ai_task.google_ai_task. Ange en befintlig ai_task-entitet eller lämna tomt för att stänga av. Endast vinuppgifter skickas för bedömning av drickfönster; aldrig betyg. Kostnaden beror på din befintliga AI-tjänsts prisplan.
+  web_lookup:
+    name: Sök vinuppgifter på webben
+    description: Skickar vinets namn, årgång och eventuell streckkod till OpenAI för källbelagda förslag. Avstängt som standard.
   eur_sek_rate:
     name: Växelkurs EUR till SEK
     description: Används för att räkna om Systembolagspriser till din valuta när du väljer Använd som aktuellt värde.

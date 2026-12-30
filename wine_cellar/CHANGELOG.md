@@ -1,5 +1,48 @@
 # Changelog
 
+## Plus 0.1.6 (preview)
+- Automatically import linked scores from the chosen exact vintage, and search for missing published scores or drinking windows in a bounded background job after saving a new wine (checked option, possible API cost). Reuse available fields; do not search again when topping up stock.
+- Search published sources before using the configured Home Assistant AI task for an absent window. Keep estimates labeled, discard conflicting results, retain existing manual/sourced windows and scores, and keep manual search/estimate actions. Require explicit retrieved links, vintage and printed intervals for new web windows.
+- No automatic bulk search of the existing cellar, no invented ratings or repeated retry charges.
+
+## Plus 0.1.5 (preview)
+- Expand cited wine-assessment search to public critic publications, winery/importer and authorized retailer sources. Require retrieved links, exact vintage and printed scores; keep original scales and deterministic 100-point normalization. Distinguish critic and community averages and suppress syndicated duplicates.
+- Estimate missing drinking windows through the configured Home Assistant AI Task integration (Gemini entity by default). No AI-generated ratings, no extra API key, explicit estimate provenance and validation; existing/manual windows are protected.
+- Automatically estimate after registration when checked; manual estimate action for existing wines. Sourced windows may replace estimates. Preserve provenance in SQLite, app export/restore, MQTT and drink reminders.
+
+## Plus 0.1.4 (preview)
+- Default to checked image-search option after registration; skip automatic paid lookup for an existing, removed, reusable or successfully matched free picture.
+- Optional dedicated Brave Image Search API key; OpenAI remains the wine lookup provider. No silent fallback, year-independent image query, provider/count diagnostics and bounded original-source previews. Brave lookup results are not persisted; users confirm permission for the chosen original photo.
+- Translate picture removal label.
+
+## Plus 0.1.3 (preview)
+- Presentation image matching permits another vintage of the same cuvée and bottle format; wine data stays unchanged.
+- Prefer reuse of local photos, retry previously empty free image matches once.
+- Broader paid AI image search, ten suggestions, text and image results, result-count diagnostics, safe thumbnail fallback and source links.
+- Explicit optional image search after registration; Google Images browser link and direct placeholder image action. No new AI provider or silent paid searches.
+
+## Plus 0.1.2 (preview)
+- Precise-vintage, source-linked 100-point critic scores and explicit drinking windows in lookup suggestions.
+- Optional assessment search for a saved wine; no stock changes or overwrite of existing drinking windows.
+- Manual drinking-window source, linked reviews, latest native 100-point score on wine cards and MQTT; source data included in backups.
+- Fixed a Plus-only bug in the weekly drink-alert calculation and added regression tests.
+
+## Plus 0.1.1 (preview)
+- Storage choice immediately after bottle quantity; display-shelf space hint.
+- Prefer local matches, persist recent successful web lookups, bound web tool calls and context size.
+- Explicit optional product-image search on a saved wine, preview and source confirmation; secure direct HTTPS downloads.
+- Open or remove any stocked bottle (including wines with no drinking window), respecting shelf choice; improved colour and grape statistics.
+- MQTT colour and sparkling counts and top grape counts; standard Lovelace card can use these.
+
+## Plus 0.1.0 (preview)
+- Source-aware lookup, optional OpenAI vision and web search, local permitted catalogues.
+- Explicit vintage and bottle format confirmation; unknown vintage is not non-vintage.
+- Separate identification and product photos.
+- Default five-shelf fridge, hard/soft capacities, atomic swaps and movement history.
+- Separate app/MQTT namespace, per-wine sensors and cleanup.
+
+## Upstream history
+
 ## 0.19.15
 - Reading labels with Claude copes with answers that come with extra text, and leaves a clue in the app log if it still fails.
 

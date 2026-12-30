@@ -24,3 +24,6 @@ Pictures imported from a zip, uploaded or dropped in are yours to provide. The a
 - **Systembolaget prices** (off by default): read from the community-maintained mirror at github.com/AlexGustafsson/systembolaget-api-data, which republishes Systembolaget's public assortment data. The data belongs to Systembolaget. Check their terms before relying on it beyond personal use.
 - **Google Gemini** (off unless you add your own API key): if you do, each label photo you take is sent to Google's Gemini service to be read, under your own key and Google's terms. Nothing else is sent.
 - **Links** to CellarTracker, Vivino, Wine-Searcher and Systembolaget are plain web links. Nothing is copied from those sites. Scores and reviews are typed in by the user.
+
+
+Wine Cellar Plus modifications (2026-12-30): derived from Niklas Schwarz’s ha-wine-cellar, Apache-2.0. The original LICENSE and NOTICE are retained. The optional lookup integration calls the OpenAI Responses API; no API key or wine collection is distributed.
