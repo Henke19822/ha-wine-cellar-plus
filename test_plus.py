@@ -337,7 +337,7 @@ class PlusTests(unittest.TestCase):
     def test_vintage_assessment_and_alert(self):
         def candidate(year):
             return dict(producer="Test Estate",name="Alpha",vintage=year,volume=750,color="Red",sourceUrl="https://example.com/wine",
-                        drinkWindow={"from":2025,"until":2029,"sourceUrl":"https://example.com/window"},
+                        drinkWindow={"from":2025,"until":2029,"sourceUrl":"https://example.com/window","vintage":year,"windowText":"2025–2029"},
                         criticScores=[{"source":"Example Critic","score":92,"scale":100,"scoreText":"92/100","vintage":year,"url":"https://example.com/score"},
                                       {"source":"Another Critic","score":18,"scale":20,"scoreText":"18/20","vintage":year,"url":"https://example.com/score"},
                                       {"source":"Community Site","score":4,"scale":5,"kind":"community","scoreText":"4/5","vintage":year,"url":"https://example.com/score"},
@@ -470,6 +470,98 @@ class PlusTests(unittest.TestCase):
         changed=s.update_wine(other["id"],{"vintage":2021})
         self.assertIsNone(changed["end"])
         self.assertIsNone(changed["windowEstimate"])
+
+    def auto_candidate(self, year=2023, score=92, window=(2025,2029), name="Alpha"):
+        c = dict(producer="Test Estate",name=name,vintage=year,volume=750,color="Red",sourceUrl="https://example.com/wine",
+                 criticScores=[{"source":"Example Critic","score":score,"scale":100,"scoreText":str(score)+"/100","vintage":year,"url":"https://example.com/score"}] if score is not None else [])
+        if window:
+            c["drinkWindow"] = {"from":window[0],"until":window[1],"sourceUrl":"https://example.com/window",
+                                "vintage":year,"windowText":f"{window[0]}–{window[1]}"}
+        return lookup.normalize(c,"web",{"https://example.com/wine","https://example.com/window","https://example.com/score"})
+
+    def test_auto_assessment_published_first_and_preserves_stock(self):
+        w=self.wine("Alpha",vintage=2023,qty=3,place=self.display)
+        before=s.get_wine(w["id"])
+        with patch.object(lookup,"web_available",return_value=True),patch.object(lookup,"web_search",return_value=[self.auto_candidate()]) as search,patch.object(s,"window_ai_available",return_value=True),patch.object(s,"estimate_drinking_window") as estimate:
+            self.assertEqual(s.auto_assessment(w["id"],s.assessment_context(before),True,True),("done",""))
+            search.assert_called_once()
+            self.assertEqual(search.call_args.kwargs,{"assessment":True})
+            estimate.assert_not_called()
+            self.assertIsNone(s.schedule_auto_assessment(w["id"],{"autoAssessment":True}))
+        out=s.wine_json(s.get_wine(w["id"]))
+        self.assertEqual((out["begin"],out["end"],out["criticScore"]["score"],out["quantity"]),(2025,2029,92,3))
+        self.assertEqual(out["windowSource"],"https://example.com/window")
+        self.assertEqual(out["stock"],w["stock"])
+        self.assertIsNone(out["windowEstimate"])
+
+    def test_auto_assessment_fallback_and_no_invented_scores(self):
+        w=self.wine("Alpha",vintage=2023)
+        s._window_ai_calls.clear()
+        with patch.object(lookup,"web_available",return_value=True),patch.object(lookup,"web_search",return_value=[self.auto_candidate(year=2022,score=99),self.auto_candidate(score=None,window=None)]),patch.object(s,"HA_TOKEN","test"),patch.object(s,"WINDOW_AI_ENTITY","ai_task.google_ai_task"),patch.object(s,"_ha_window_task",return_value={"from":2025,"until":2030,"reason":"Estimate for this style"}) as estimate:
+            self.assertEqual(s.auto_assessment(w["id"],s.assessment_context(s.get_wine(w["id"])),True,True),("done",""))
+            estimate.assert_called_once()
+        out=s.wine_json(s.get_wine(w["id"]))
+        self.assertEqual((out["begin"],out["end"]),(2025,2030))
+        self.assertEqual(out["windowEstimate"]["kind"],"estimated")
+        self.assertIsNone(out["criticScore"])
+        self.assertEqual(s.list_reviews(w["id"])["reviews"],[])
+
+    def test_auto_assessment_protects_manual_fields_and_conflicts(self):
+        w=self.wine("Alpha",vintage=2023,begin=2026,end=2032)
+        s.add_review(w["id"],{"kind":"critic","source":"Example Critic","score":88,"scale":100})
+        with patch.object(lookup,"web_available",return_value=True),patch.object(lookup,"web_search") as search,patch.object(s,"window_ai_available",return_value=True),patch.object(s,"estimate_drinking_window") as estimate:
+            self.assertEqual(s.auto_assessment(w["id"],s.assessment_context(s.get_wine(w["id"])),True,True),("done",""))
+            search.assert_not_called()
+            estimate.assert_not_called()
+        c1=self.auto_candidate()
+        c2=self.auto_candidate(score=94,window=(2026,2030))
+        result=s.combine_assessments([c1,c2,self.auto_candidate(year=2022)],s.get_wine(w["id"]))
+        self.assertEqual(result,{"drinkWindow":None,"criticScores":[]})
+        self.assertEqual(s.wine_json(s.get_wine(w["id"]))["criticScore"]["score"],88)
+
+    def test_auto_assessment_discard_after_identity_change(self):
+        w=self.wine("Alpha",vintage=2023)
+        def search(*args,**kwargs):
+            s.update_wine(w["id"],{"vintage":2024})
+            return [self.auto_candidate()]
+        with patch.object(lookup,"web_available",return_value=True),patch.object(lookup,"web_search",side_effect=search),patch.object(s,"window_ai_available",return_value=True),patch.object(s,"estimate_drinking_window") as estimate:
+            self.assertEqual(s.auto_assessment(w["id"],s.assessment_context(s.get_wine(w["id"])),True,True),("changed",""))
+            estimate.assert_not_called()
+        out=s.wine_json(s.get_wine(w["id"]))
+        self.assertIsNone(out["end"])
+        self.assertIsNone(out["criticScore"])
+
+    def test_auto_assessment_queue_opt_out_unknown_and_dedup(self):
+        w=self.wine("Alpha",vintage=2023)
+        other=self.wine("Beta",vintage="Unknown")
+        s._auto_assessment_jobs.clear()
+        s._auto_assessment_pending.clear()
+        with patch.object(lookup,"web_available",return_value=True),patch.object(s,"window_ai_available",return_value=True):
+            self.assertIsNone(s.schedule_auto_assessment(w["id"],{"autoAssessment":False}))
+            self.assertIsNone(s.schedule_auto_assessment(other["id"],{"autoAssessment":True}))
+            token=s.schedule_auto_assessment(w["id"],{"autoAssessment":True})
+            self.assertTrue(token)
+            self.assertEqual(s.schedule_auto_assessment(w["id"],{"autoAssessment":True}),token)
+            self.assertEqual(s.assessment_job(w["id"],token)["state"],"pending")
+            with self.assertRaises(s.ApiError):s.assessment_job(other["id"],token)
+            item=s._auto_assessment_queue.get_nowait()
+            s._auto_assessment_queue.task_done()
+            self.assertEqual(item[:2],(token,w["id"]))
+            self.assertEqual(item[3:],(True,True))
+        s._auto_assessment_jobs.clear()
+        s._auto_assessment_pending.clear()
+
+    def test_auto_web_window_requires_exact_published_interval(self):
+        raw={"producer":"Test Estate","name":"Alpha","vintage":2023,"sourceUrl":"https://example.com/wine",
+             "drinkWindow":{"from":2025,"until":2029,"sourceUrl":"https://example.com/wine"}}
+        urls={"https://example.com/wine"}
+        self.assertIsNone(lookup.normalize(raw,"web",urls)["drinkWindow"])
+        raw["drinkWindow"].update(vintage=2022,windowText="2025–2029")
+        self.assertIsNone(lookup.normalize(raw,"web",urls)["drinkWindow"])
+        raw["drinkWindow"].update(vintage=2023,windowText="2025–2039")
+        self.assertIsNone(lookup.normalize(raw,"web",urls)["drinkWindow"])
+        raw["drinkWindow"]["windowText"]="2025–2029"
+        self.assertEqual(lookup.normalize(raw,"web",urls)["drinkWindow"]["until"],2029)
 
     def test_upgrade_v014_preserves_wine_image_reviews_and_stock(self):
         w=self.wine("Alpha",vintage=2023,qty=3,place=self.display)

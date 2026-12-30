@@ -1,4 +1,4 @@
-# Wine Cellar Plus — preview 0.1.5
+# Wine Cellar Plus — preview 0.1.6
 
 This app is a separate Apache-2.0 fork of Niklas Schwarz's Wine Cellar.
 See [Plus setup and limitations](https://github.com/Henke19822/ha-wine-cellar-plus/blob/plus-v0.1/PLUS.md).

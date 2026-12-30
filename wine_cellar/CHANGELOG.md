@@ -1,5 +1,10 @@
 # Changelog
 
+## Plus 0.1.6 (preview)
+- Automatically import linked scores from the chosen exact vintage, and search for missing published scores or drinking windows in a bounded background job after saving a new wine (checked option, possible API cost). Reuse available fields; do not search again when topping up stock.
+- Search published sources before using the configured Home Assistant AI task for an absent window. Keep estimates labeled, discard conflicting results, retain existing manual/sourced windows and scores, and keep manual search/estimate actions. Require explicit retrieved links, vintage and printed intervals for new web windows.
+- No automatic bulk search of the existing cellar, no invented ratings or repeated retry charges.
+
 ## Plus 0.1.5 (preview)
 - Expand cited wine-assessment search to public critic publications, winery/importer and authorized retailer sources. Require retrieved links, exact vintage and printed scores; keep original scales and deterministic 100-point normalization. Distinguish critic and community averages and suppress syndicated duplicates.
 - Estimate missing drinking windows through the configured Home Assistant AI Task integration (Gemini entity by default). No AI-generated ratings, no extra API key, explicit estimate provenance and validation; existing/manual windows are protected.

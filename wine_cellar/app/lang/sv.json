@@ -928,5 +928,11 @@
   "Daily drinking-window estimate limit reached.": "Dagens gräns för uppskattningar av drickfönster har nåtts.",
   "The AI task could not provide a usable drinking window.": "AI-uppgiften kunde inte ge ett användbart drickfönster.",
   "Confirm the estimate before saving.": "Bekräfta uppskattningen innan du sparar."
- }
+ },
+  " Automatically find missing scores and drinking window (API cost)": " Hämta saknade betyg och drickfönster automatiskt (API-kostnad)",
+  "Automatically find missing scores and drinking window (API cost)": "Hämta saknade betyg och drickfönster automatiskt (API-kostnad)",
+  "Wine saved. Finding scores and drinking window in the background…": "Vinet sparat. Söker betyg och drickfönster i bakgrunden…",
+  "Wine saved. Automatic assessment was incomplete; manual search is available.": "Vinet sparat. Den automatiska hämtningen blev inte komplett; du kan söka manuellt.",
+  "Automatic assessment finished.": "Automatisk hämtning klar.",
+  "Automatic assessment failed. Try the manual search.": "Automatisk hämtning misslyckades. Prova att söka manuellt."
 }

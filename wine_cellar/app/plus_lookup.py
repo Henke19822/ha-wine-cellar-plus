@@ -116,9 +116,17 @@ def assessment_fields(r, year, source, allowed_urls=None):
     if isinstance(window, dict):
         b, e = vintage(window.get("from")), vintage(window.get("until"))
         u = checked_url(window.get("sourceUrl"))
-        if isinstance(b, int) and isinstance(e, int) and year <= b <= e <= 2199 and u:
+        # A retrieved URL alone does not establish a published drinking window.
+        # Require the edition and the exact printed interval on new web results.
+        explicit = True
+        if source == "web" and allowed_urls is not None:
+            m = re.fullmatch(r"(\d{4})\s*(?:[-–—/]|to|until|till)\s*(\d{4})", text(window.get("windowText"),60),re.I)
+            explicit = bool(m and vintage(window.get("vintage")) == year and (int(m[1]),int(m[2])) == (b,e))
+        if window.get("volume") is not None and volume(window["volume"]) and volume(r.get("volume") or r.get("size")) and volume(window["volume"]) != volume(r.get("volume") or r.get("size")):
+            explicit = False
+        if explicit and isinstance(b, int) and isinstance(e, int) and year <= b <= e <= 2199 and u:
             out = {"from":b,"until":e,"sourceUrl":u}
-    reviews, seen = [], set()
+    reviews, seen, conflicts = [], {}, set()
     for review in (r.get("criticScores") or [])[:12] if isinstance(r.get("criticScores"),list) else []:
         if not isinstance(review,dict):
             continue
@@ -129,8 +137,8 @@ def assessment_fields(r, year, source, allowed_urls=None):
         if not name or not url or score is None or kind not in ("critic","community"):
             continue
         # A retrieved URL is not itself proof of a rating. Require the exact
-        # edition and a short literal score representation for web suggestions,
-        # then ask the user to confirm the source before import.
+        # edition and a short literal score representation for web suggestions.
+        # This is evidence from the search provider, not an independent fact check.
         if source == "web" and allowed_urls is not None:
             if vintage(review.get("vintage")) != year:
                 continue
@@ -144,12 +152,12 @@ def assessment_fields(r, year, source, allowed_urls=None):
             continue
         # Don't count a syndicated review again just because it has a new link.
         key = (kind,folded(name))
-        if key not in seen:
+        if key in seen and seen[key] != (score,scale):
+            conflicts.add(key)
+        elif key not in seen:
             reviews.append({"source":name,"score":score,"scale":scale,"kind":kind,"url":url})
-            seen.add(key)
-        if len(reviews) >= 8:
-            break
-    return out, reviews
+            seen[key] = (score,scale)
+    return out, [r for r in reviews if (r["kind"],folded(r["source"])) not in conflicts][:8]
 
 
 def normalize(r, source, allowed_urls=None):
@@ -315,7 +323,7 @@ def _output(doc):
 
 def cache_key(q, year=None, size=None, assessment=False):
     query = {"name":folded(q.get("query")), "article":q.get("article"), "ean":q.get("ean"),
-             "observed_vintage":year, "observed_volume_ml":size, "model":MODEL, "schema":4, "assessment":assessment}
+             "observed_vintage":year, "observed_volume_ml":size, "model":MODEL, "schema":5, "assessment":assessment}
     return hashlib.sha256(json.dumps(query,sort_keys=True).encode()).hexdigest()
 
 
@@ -345,11 +353,11 @@ def web_search(q, year=None, size=None, assessment=False):
                  "Do not buy or offer wine, only identify existing bottles. Return one JSON object with candidates array, at most 5. "
                  "Each object: producer, name (cuvée only), vintage (integer or explicit NV, otherwise null), volume (ml), color (Red, White or Rosé), style (Dry, Off-dry, Sparkling, Sweet), "
                  "country, region, appellation, varietal, abv, taste (short original paraphrase), usage, article, ean, sourceUrl (exact cited HTTPS URL), sourceName. "
-                 "Also include drinkWindow {from,until,sourceUrl} ONLY if an explicit full drinking interval for this precise vintage is published; no inferred years, ageing potential or open-ended claims converted into a window. "
+                 "Also include drinkWindow {from,until,sourceUrl,vintage (explicit reviewed year),volume (ml if stated, else null),windowText (exact printed numeric year range, e.g. 2025–2029)} ONLY if an explicit full drinking interval for this precise vintage is published; no inferred years, ageing potential or open-ended claims converted into a window. "
                  "For assessments also look for public critic/publication pages (e.g. Munskankarna, Wine Enthusiast), winery, importer and authorized retailer pages that openly attribute specific critic ratings. Respect site terms, paywalls and access controls; no blocked sites or copying review texts. "
                  "Include criticScores array (max 8): {source (named critic/reviewer or community publication),kind (critic or community),score (original number),scale (5,10,20 or 100),scoreText (short exact printed numeric score, e.g. 91/100 or 12,5),vintage (explicit reviewed year),volume (ml if stated, else null),url (exact retrieved citation)}. "
                  "Only explicit published scores for the precise vintage and format; never invent, infer, convert or average them, and do not duplicate syndicated scores. If a number, original scale, vintage or source is not stated, omit that review. Distinguish consumer ratings from critics. "
-                 "Each assessment requires its own cited URL. No quotes other than the short numeric score. If none are available, use null and an empty array, respectively. "
+                 "Each assessment requires its own cited URL. No quotes other than the short numeric score and the printed year interval. If none are available, use null and an empty array, respectively. "
                  "All uncertain values null; preserve differences between wine variants and vintages. Only give information stated by the cited source "
                  "for that precise edition; do not infer grape composition or vintage from a reused product number. No results is an empty array. No markdown.")
         if assessment:

@@ -13,6 +13,7 @@ import io
 import zipfile
 import json
 import os
+import queue
 import re
 import sys
 import threading
@@ -36,7 +37,7 @@ import secrets
 PLUS = os.environ.get("WINE_CELLAR_PLUS", "0") == "1"
 MQTT_PREFIX = "wine_cellar_plus" if PLUS else "wine_cellar"
 
-VERSION = "0.1.5"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
+VERSION = "0.1.6"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
 
 DB_TYPE = os.environ.get("DB_TYPE", "postgres")
 PORT = int(os.environ.get("PORT", "8099"))
@@ -1591,11 +1592,17 @@ def apply_assessment(wid, data):
     w = get_wine(wid)
     if not assessment_matches(c,w):
         raise ApiError(409, "The wine has changed. Search again.")
+    return save_assessment(wid, w, c)
+
+
+def save_assessment(wid, w, c):
+    """Caller holds a DB transaction and has matched the current wine identity."""
     window = c.get("drinkWindow")
     if window and ((not w.get("begin_consume") and not w.get("end_consume")) or estimate_metadata(w.get("window_estimate_json"))):
         db.run("UPDATE wc_wines SET begin_consume = ?, end_consume = ?, window_source = ?, window_estimate_json = NULL, updated_at = ? WHERE id = ?",
                (window["from"],window["until"],window["sourceUrl"],now(),wid))
     import_assessment_reviews(wid,c.get("criticScores",[]))
+    wake.set()
     return wine_json(get_wine(wid))
 
 
@@ -1678,10 +1685,12 @@ def _ha_window_task(context):
         raise ApiError(502,"The Home Assistant AI task could not estimate the drinking window. Check the configured AI task entity.") from None
 
 
-def estimate_drinking_window(wid):
+def estimate_drinking_window(wid, expected_context=None):
     if not window_ai_available():
         raise ApiError(400,"Configure a Home Assistant AI task entity first.")
     w = get_wine(wid)
+    if expected_context is not None and assessment_context(w) != expected_context:
+        raise ApiError(409,"The wine has changed. Search again.")
     # A partial, manual, sourced or previously estimated window is never
     # automatically replaced. Clearing both years allows a fresh estimate.
     if w.get("begin_consume") or w.get("end_consume"):
@@ -1714,7 +1723,7 @@ def estimate_drinking_window(wid):
             latest = get_wine(wid)
             if latest.get("begin_consume") or latest.get("end_consume"):
                 return wine_json(latest)
-            if _window_ai_context(latest) != _window_ai_context(w) or latest.get("vintage_unknown"):
+            if assessment_context(latest) != assessment_context(w) or latest.get("vintage_unknown"):
                 raise ApiError(409,"The wine has changed. Search again.")
             db.run("UPDATE wc_wines SET begin_consume = ?, end_consume = ?, window_source = NULL, window_estimate_json = ?, updated_at = ? WHERE id = ?",
                    (int(b),int(e),json.dumps(meta,ensure_ascii=False),now(),wid))
@@ -1722,6 +1731,137 @@ def estimate_drinking_window(wid):
     finally:
         with _window_ai_lock:
             _window_ai_pending.discard(wid)
+
+
+# ---------------------------------------------------------------- automatic assessment after registration
+_auto_assessment_queue = queue.Queue(maxsize=25)
+_auto_assessment_lock = threading.Lock()
+_auto_assessment_jobs = {}
+_auto_assessment_pending = {}
+
+
+def assessment_context(w):
+    # Include creation time to prevent applying a queued result to a replaced
+    # row after a backup restore, even if its integer ID is reused.
+    return (_window_ai_context(w), w.get("vintage_unknown"), iso(w.get("created_at")))
+
+
+def assessment_needs(w):
+    missing_window = not w.get("begin_consume") and not w.get("end_consume")
+    replace_estimate = bool(estimate_metadata(w.get("window_estimate_json")))
+    missing_score = w.get("critic_score") is None
+    return missing_window, replace_estimate, missing_score
+
+
+def combine_assessments(candidates, w):
+    """Merge matching sources only; abstain on conflicting windows/scores."""
+    matches = [c for c in candidates if assessment_matches(c,w)]
+    windows = {}
+    reviews, conflicts = {}, set()
+    for c in matches:
+        win = c.get("drinkWindow")
+        if win:
+            windows[(win["from"],win["until"])] = win
+        for r in c.get("criticScores",[]):
+            key = (r["kind"],plus_lookup.folded(r["source"]))
+            if key in reviews and (reviews[key]["score"],reviews[key]["scale"]) != (r["score"],r["scale"]):
+                conflicts.add(key)
+            else:
+                reviews.setdefault(key,r)
+    return {"drinkWindow":next(iter(windows.values())) if len(windows)==1 else None,
+            "criticScores":[r for k,r in reviews.items() if k not in conflicts][:8]}
+
+
+def auto_assessment(wid, context, web, estimate):
+    """One bounded lookup, then the existing HA estimate if still missing.
+    Never hold the database lock during a paid or HA service call."""
+    warning = ""
+    before = get_wine(wid)
+    if assessment_context(before) != context:
+        return "changed", ""
+    missing, estimated, score = assessment_needs(before)
+    if web and plus_lookup.web_available() and (missing or estimated or score):
+        mine = plus_lookup.normalize(before,"cellar")
+        if mine:
+            try:
+                q = plus_lookup.extract_query(mine["producer"]+" "+mine["name"])
+                candidates = plus_lookup.web_search(q,mine["vintage"],mine["volume"],assessment=True)
+                with db.transaction():
+                    latest = get_wine(wid)
+                    if assessment_context(latest) != context:
+                        return "changed", ""
+                    save_assessment(wid,latest,combine_assessments(candidates,latest))
+            except plus_lookup.LookupError as e:
+                warning = str(e)
+    latest = get_wine(wid)
+    if assessment_context(latest) != context:
+        return "changed", ""
+    if estimate and window_ai_available() and assessment_needs(latest)[0]:
+        try:
+            estimate_drinking_window(wid, expected_context=context)
+        except ApiError as e:
+            warning = warning or e.message
+    return "done", warning
+
+
+def schedule_auto_assessment(wid, data):
+    if not PLUS or data.get("autoAssessment") is not True:
+        return None
+    w = get_wine(wid)
+    year = w.get("vintage")
+    if not isinstance(year,int) or w.get("vintage_unknown") or not 1900 <= year <= drink.this_year() or not w.get("quantity"):
+        return None
+    missing, estimated, score = assessment_needs(w)
+    web = plus_lookup.web_available() and (missing or estimated or score)
+    estimate = data.get("autoEstimate") is not False and window_ai_available() and missing
+    if not (web or estimate):
+        return None
+    context = assessment_context(w)
+    with _auto_assessment_lock:
+        if wid in _auto_assessment_pending:
+            return _auto_assessment_pending[wid]
+        token = secrets.token_urlsafe(18)
+        try:
+            _auto_assessment_queue.put_nowait((token,wid,context,web,estimate))
+        except queue.Full:
+            return None
+        _auto_assessment_jobs[token] = {"wid":wid,"state":"pending","warning":""}
+        _auto_assessment_pending[wid] = token
+        # Keep recent completed statuses only; never discard a running job.
+        for old in list(_auto_assessment_jobs):
+            if len(_auto_assessment_jobs) <= 100:
+                break
+            if _auto_assessment_jobs[old]["state"] != "pending":
+                del _auto_assessment_jobs[old]
+        return token
+
+
+def assessment_job(wid, token):
+    with _auto_assessment_lock:
+        entry = _auto_assessment_jobs.get(token)
+        if not entry or entry["wid"] != wid:
+            raise ApiError(404,"Assessment expired. Search again.")
+        out = dict(entry)
+    if out["state"] == "done":
+        out["wine"] = wine_json(get_wine(wid))
+    return out
+
+
+def auto_assessment_worker():
+    while True:
+        token,wid,context,web,estimate = _auto_assessment_queue.get()
+        try:
+            state,warning = auto_assessment(wid,context,web,estimate)
+        except ApiError as e:
+            state,warning = "failed",e.message
+        except Exception as e:
+            log("Automatic wine assessment failed: "+type(e).__name__)
+            state,warning = "failed","Automatic assessment failed. Try the manual search."
+        finally:
+            with _auto_assessment_lock:
+                _auto_assessment_jobs[token].update(state=state,warning=warning)
+                _auto_assessment_pending.pop(wid,None)
+            _auto_assessment_queue.task_done()
 
 
 # ---------------------------------------------------------------- app settings (country, currency, units)
@@ -3696,12 +3836,25 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET":
                 return self._send(200, {"wines": list_wines()})
             if method == "POST":
-                return self._send(201, create_wine(self._json()))
+                data = self._json()
+                w = create_wine(data)
+                job = schedule_auto_assessment(w["id"],data)
+                if job:
+                    w["assessmentJob"] = job
+                return self._send(201, w)
         if len(parts) >= 2 and parts[0] == "wines" and parts[1].isdigit():
             wid = int(parts[1])
             if len(parts) == 2:
                 if method == "PATCH":
-                    return self._send(200, update_wine(wid, self._json()))
+                    data = self._json()
+                    before = get_wine(wid)
+                    w = update_wine(wid,data)
+                    # Fill newly identified vintages, not ordinary edits.
+                    if before.get("vintage_unknown") and isinstance(w["vintage"],int):
+                        job = schedule_auto_assessment(wid,data)
+                        if job:
+                            w["assessmentJob"] = job
+                    return self._send(200,w)
                 if method == "DELETE":
                     return self._send(200, delete_wine(wid))
             if len(parts) == 3 and parts[2] == "adjust" and method == "POST":
@@ -3740,6 +3893,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"tags": list_tags(wid)})
                 if method == "POST":
                     return self._send(201, add_tag(wid, self._json()))
+            if len(parts) == 4 and parts[2:4] == ["assessment","status"] and method == "GET":
+                return self._send(200, assessment_job(wid,q.get("token",[""])[0]))
             if len(parts) == 4 and parts[2] == "assessment" and method == "POST":
                 if parts[3] == "suggest":
                     return self._send(200, suggest_assessment(wid))
@@ -3939,6 +4094,8 @@ def main():
             time.sleep(2)
     else:
         log("Could not reach the database. Check the app options (host, name, user, password).")
+    if PLUS:
+        threading.Thread(target=auto_assessment_worker, daemon=True).start()
     threading.Thread(target=image_worker, daemon=True).start()
     threading.Thread(target=price_worker, daemon=True).start()
     threading.Thread(target=climate_worker, daemon=True).start()

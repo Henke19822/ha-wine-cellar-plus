@@ -929,5 +929,11 @@
   "Daily drinking-window estimate limit reached.": "Daily drinking-window estimate limit reached.",
   "The AI task could not provide a usable drinking window.": "The AI task could not provide a usable drinking window.",
   "Confirm the estimate before saving.": "Confirm the estimate before saving."
- }
+ },
+  " Automatically find missing scores and drinking window (API cost)": " Automatically find missing scores and drinking window (API cost)",
+  "Automatically find missing scores and drinking window (API cost)": "Automatically find missing scores and drinking window (API cost)",
+  "Wine saved. Finding scores and drinking window in the background…": "Wine saved. Finding scores and drinking window in the background…",
+  "Wine saved. Automatic assessment was incomplete; manual search is available.": "Wine saved. Automatic assessment was incomplete; manual search is available.",
+  "Automatic assessment finished.": "Automatic assessment finished.",
+  "Automatic assessment failed. Try the manual search.": "Automatic assessment failed. Try the manual search."
 }

@@ -1,6 +1,6 @@
 # Wine Cellar Plus for Home Assistant
 
-**Preview 0.1.5** — an independently maintained fork of [Niklas Schwarz's Wine Cellar](https://github.com/niklasschwarz-sketch/ha-wine-cellar), licensed under Apache-2.0. The original interface and stock functionality remain the foundation.
+**Preview 0.1.6** — an independently maintained fork of [Niklas Schwarz's Wine Cellar](https://github.com/niklasschwarz-sketch/ha-wine-cellar), licensed under Apache-2.0. The original interface and stock functionality remain the foundation.
 
 ### What's new
 - Identify wines by name, barcode, label photo or Systembolaget link. Choose between candidate vintages and formats; no search silently adds wine.

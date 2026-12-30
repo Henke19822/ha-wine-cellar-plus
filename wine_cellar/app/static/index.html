@@ -1984,7 +1984,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     var B = inp('begin', 'Drink from (year)', { type: 'number', inputmode: 'numeric', value: raw && raw.begin ? raw.begin : '' }), E = inp('end', 'Drink until (year)', { type: 'number', inputmode: 'numeric', value: raw && raw.end ? raw.end : '' });
     var WS = inp('windowSource', 'Drinking window source (optional)', {type:'url',value:raw && raw.windowSource || '',maxlength:600,placeholder:'https://…'});
     var autoWindow = null;
-    var estimateAfterAdd = cfg.plus && adding && cfg.windowAi ? h('input',{type:'checkbox',id:'f_estimate_after_add',checked:true}) : null;
+    var assessAfterAdd = cfg.plus && (adding || (edit && raw.vintage==='Unknown')) && (cfg.webLookup || cfg.windowAi) ? h('input',{type:'checkbox',id:'f_assess_after_add',checked:true}) : null;
 
     var L = inp('location', 'Shelf / location', { value: raw ? raw.location : '', maxlength: 100, placeholder: 'e.g. Rack B, shelf 2' });
     var placeSel = null, placeNote = null, placeBox = null;
@@ -2132,7 +2132,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
       cfg.plus ? SZ[0] : null,
       adding ? h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'How many bottles?' }), stepper) : null,
       cfg.plus && adding ? (placesOn() ? placeBox : L[0]) : null,
-      h('div', { 'class': 'two' }, PR[0], VA[0]), h('div', { 'class': 'two' }, B[0], E[0]), cfg.plus ? WS[0] : null, estimateAfterAdd ? h('label',{'class':'chk'},estimateAfterAdd,' Estimate missing drinking window using Home Assistant AI') : null, winHint, photoBox,
+      h('div', { 'class': 'two' }, PR[0], VA[0]), h('div', { 'class': 'two' }, B[0], E[0]), cfg.plus ? WS[0] : null, assessAfterAdd ? h('label',{'class':'chk'},assessAfterAdd,cfg.webLookup?' Automatically find missing scores and drinking window (API cost)':' Estimate missing drinking window using Home Assistant AI') : null, winHint, photoBox,
       h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'Colour' }), colorSeg), h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'Style' }), styleSeg),
       h('div', { 'class': 'two' }, C[0], R[0]), h('div', { 'class': 'two' }, A[0], G[0]), cfg.plus && adding ? null : (placesOn() ? placeBox : L[0]), EAN[0],
       h('div', { 'class': 'f' }, h('label', { 'for': 'f_notes', text: 'Notes' }), N), err);
@@ -2281,12 +2281,11 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
             (!chosen.varietal || fold(chosen.varietal) === fold(data.varietal)) &&
             (!chosen.color || chosen.color === color)) data.lookup = chosen;
         else data.lookup = null;
-        // A linked result is only a suggestion; the user must confirm the
-        // actual scores and edition before importing them from web lookup.
-        if (data.lookup && data.lookup.source==='web' && data.lookup.criticScores && data.lookup.criticScores.length &&
-            !window.confirm(tr('Confirm the scores and exact vintage in the linked sources before saving.'))) {
-          data.lookup=Object.assign({},data.lookup,{criticScores:[]});
-        }
+        // Selecting the exact edition is sufficient; cited lookup scores are
+        // imported without another confirmation. Missing fields are enriched
+        // by the backend after the bottle is committed.
+        data.autoAssessment = !!(assessAfterAdd && assessAfterAdd.checked);
+        data.autoEstimate = data.autoAssessment;
         data.windowSource = WS[1].value.trim();
         if (data.windowSource && !WS[1].checkValidity()) { err.textContent=tr('The drinking window source must be a public HTTPS link'); return; }
         if (autoWindow && data.windowSource === autoWindow.sourceUrl && (!data.lookup || String(data.lookup.vintage) !== String(vintageVal))) {
@@ -2340,22 +2339,10 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
         if (useFound && !photoBlob && data.ean) data.fetchPicture = true;
         p = api('POST', 'api/wines', data);
       }
-      var savedWine = null;
-      p.then(uploadPhoto).then(function (w) { savedWine=w; setWine(w); if (placeSel && placeSel.value) rememberPlace(+placeSel.value); return loadCheckins(); }).then(function () { return placesOn() ? loadPlaces() : null; }).then(function () {
+      var savedWine = null, assessmentJob = null;
+      p.then(function(w){assessmentJob=w.assessmentJob;return uploadPhoto(w);}).then(function (w) { savedWine=w; setWine(w); if (placeSel && placeSel.value) rememberPlace(+placeSel.value); return loadCheckins(); }).then(function () { return placesOn() ? loadPlaces() : null; }).then(function () {
         render(); toast(edit ? 'Saved changes' : (ex && String(ex.vint) === String(vintageVal) ? 'Added ' + n + (n === 1 ? ' bottle' : ' bottles') : 'Added ' + prodName));
-        if (estimateAfterAdd && estimateAfterAdd.checked && savedWine && !savedWine.begin && !savedWine.end && typeof savedWine.vintage==='number' && savedWine.vintage<=YEAR) {
-          var estimateId=savedWine.id;
-          api('POST','api/wines/'+estimateId+'/assessment/estimate',{confirmed:true}).then(function(w){
-            var current=wineById(estimateId);
-            if (current && current.raw.producer===w.producer && current.raw.wine===w.wine &&
-                current.raw.vintage===w.vintage && current.raw.size===w.size &&
-                !current.raw.begin && !current.raw.end) {
-              setWine(Object.assign({},current.raw,{begin:w.begin,end:w.end,status:w.status,windowSource:w.windowSource,windowEstimate:w.windowEstimate,updated:w.updated}));
-              render();
-            }
-            if (w.windowEstimate) toast(tr('Estimated drinking window saved.'));
-          }).catch(function(e){toast(tr('Wine saved, but drinking window estimate failed.')+' '+e.message);});
-        }
+        if (assessmentJob && savedWine) watchAssessment(savedWine.id,assessmentJob);
         if (imageAfterAdd && imageAfterAdd.checked && savedWine && !savedWine.img) {
           openPhotoSheet(wineById(savedWine.id) || norm(savedWine), true);
         } else dlg.close();
@@ -2363,6 +2350,29 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     } });
     openSheet(edit ? 'Edit wine' : (ex ? 'Add bottles' : (pre.ean ? 'Add scanned bottle' : 'Add a wine')), body, [h('button', { type: 'button', 'class': 'btn', text: 'Cancel', onclick: function () { dlg.close(); } }), save]);
     pasteTarget = takeFile;
+  }
+
+  function watchAssessment(id,token) {
+    var tries=0;
+    toast(tr('Wine saved. Finding scores and drinking window in the background…'));
+    function poll() {
+      if (++tries>160) return;
+      api('GET','api/wines/'+id+'/assessment/status?token='+encodeURIComponent(token)).then(function(d){
+        if (d.state==='pending') { setTimeout(poll,2000); return; }
+        var w=d.wine, current=wineById(id);
+        if (w && current && current.raw.producer===w.producer && current.raw.wine===w.wine &&
+            current.raw.vintage===w.vintage && current.raw.size===w.size &&
+            String(current.raw.updated||'')<=String(w.updated||'')) {
+          // No stale stock or photo changes from the background result.
+          setWine(Object.assign({},current.raw,{begin:w.begin,end:w.end,status:w.status,windowSource:w.windowSource,
+              windowEstimate:w.windowEstimate,criticScore:w.criticScore,updated:w.updated}));
+          render();
+        }
+        if (d.warning) toast(tr('Wine saved. Automatic assessment was incomplete; manual search is available.')+' '+tr(d.warning));
+        else if (d.state==='done') toast(tr('Automatic assessment finished.'));
+      }).catch(function(){ /* A restarted app or removed wine has no job to poll. */ });
+    }
+    setTimeout(poll,1000);
   }
 
   /* ---------- pictures ---------- */
