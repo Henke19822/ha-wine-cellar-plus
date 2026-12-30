@@ -7,6 +7,8 @@ Set DB_TYPE=sqlite (and SQLITE_PATH) to run against SQLite for local tests.
 """
 import base64
 import csv
+from contextlib import contextmanager
+from functools import wraps
 import io
 import zipfile
 import json
@@ -26,8 +28,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drink  # noqa: E402
 import mqtt  # noqa: E402
 import pairing  # noqa: E402
+import plus_lookup  # noqa: E402
 
-VERSION = "0.19.15"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
+# Wine Cellar Plus modifications, 2026-12-30. Apache-2.0.
+PLUS = os.environ.get("WINE_CELLAR_PLUS", "0") == "1"
+MQTT_PREFIX = "wine_cellar_plus" if PLUS else "wine_cellar"
+
+VERSION = "0.1.0"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
 
 DB_TYPE = os.environ.get("DB_TYPE", "postgres")
 PORT = int(os.environ.get("PORT", "8099"))
@@ -44,7 +51,7 @@ AUTO_IMAGES = os.environ.get("AUTO_IMAGES", "1") != "0"
 IMG_API = os.environ.get("IMG_API_BASE", "https://world.openfoodfacts.org").rstrip("/")
 IMG_GAP = float(os.environ.get("IMG_GAP", "7"))  # seconds between lookups (Open Food Facts allows 10 searches a minute)
 IMG_TEST_HOST = os.environ.get("IMG_TEST_HOST", "")
-AUTO_PRICES = os.environ.get("AUTO_PRICES", "1") != "0"
+AUTO_PRICES = not PLUS and os.environ.get("AUTO_PRICES", "1") != "0"
 SB_URL = os.environ.get("SB_URL", "https://raw.githubusercontent.com/AlexGustafsson/systembolaget-api-data/main/data/assortment.json")
 SB_MAX = 120 * 1024 * 1024
 EUR_SEK = float(os.environ.get("EUR_SEK", "11") or 11)
@@ -63,7 +70,7 @@ if LABEL_PROVIDER not in ("gemini", "claude"):
 
 
 def label_ai_on():
-    return bool(CLAUDE_KEY if LABEL_PROVIDER == "claude" else LABEL_KEY)
+    return bool((PLUS and plus_lookup.KEY) or (CLAUDE_KEY if LABEL_PROVIDER == "claude" else LABEL_KEY))
 
 HA_API = os.environ.get("HA_API", "http://supervisor/core/api").rstrip("/")
 HA_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
@@ -256,6 +263,25 @@ class DB:
     def __init__(self):
         self.lock = threading.RLock()
         self.conn = None
+        self.in_transaction = False
+
+    @contextmanager
+    def transaction(self):
+        with self.lock:
+            if self.in_transaction:
+                yield
+                return
+            if self.conn is None:
+                self.conn = self._connect()
+            self.in_transaction = True
+            try:
+                yield
+                self.conn.commit()
+            except BaseException:
+                self.conn.rollback()
+                raise
+            finally:
+                self.in_transaction = False
 
     def _connect(self):
         if DB_TYPE == "sqlite":
@@ -303,9 +329,12 @@ class DB:
                             rows = dict(zip(cols, raw)) if raw else None
                         else:
                             rows = [dict(zip(cols, r)) for r in raw]
-                    self.conn.commit()
+                    if not self.in_transaction:
+                        self.conn.commit()
                     return rows
                 except Exception as e:  # reconnect once on a dropped connection
+                    if self.in_transaction:
+                        raise
                     try:
                         if self.conn is not None:
                             self.conn.rollback()
@@ -330,6 +359,18 @@ class DB:
             if "duplicate" not in str(e).lower():
                 raise
         self.run("CREATE INDEX IF NOT EXISTS wc_wines_ean ON wc_wines (ean)")
+        for table, field in (
+            ("wc_places", "capacity INTEGER"),
+            ("wc_places", "hard_limit INTEGER NOT NULL DEFAULT 0"),
+            ("wc_wines", "vintage_unknown INTEGER NOT NULL DEFAULT 0"),
+            ("wc_wines", "lookup_json TEXT"),
+        ):
+            try:
+                self.run("ALTER TABLE " + table + " ADD COLUMN " + ("IF NOT EXISTS " if DB_TYPE != "sqlite" else "") + field)
+            except Exception as e:
+                if "duplicate" not in str(e).lower():
+                    raise
+        self.run("CREATE TABLE IF NOT EXISTS wc_plus_catalog (k TEXT PRIMARY KEY, payload TEXT NOT NULL)")
         self.drop_old_racks()
         make_views()
 
@@ -346,6 +387,91 @@ class DB:
 
 
 db = DB()
+
+
+def atomic(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        with db.transaction():
+            return fn(*args, **kwargs)
+    return wrapped
+
+
+def saved_lookup(v):
+    try:
+        return json.loads(v or "null")
+    except (ValueError, TypeError):
+        return None
+
+
+def lookup_payload(data):
+    if not isinstance(data, dict):
+        return None
+    source = data.get("source")
+    if source not in ("catalog", "web"):
+        return None
+    c = plus_lookup.normalize(data, source)
+    if not c or (source == "web" and not c["sourceUrl"]):
+        return None
+    return json.dumps(c, ensure_ascii=False)
+
+
+def wine_lookup(data):
+    try:
+        q = plus_lookup.extract_query(data.get("query"))
+        if data.get("ean") and not q["ean"]:
+            e = str(data["ean"]).strip()
+            if e.isdigit() and 8 <= len(e) <= 14:
+                q["ean"] = e
+        year = plus_lookup.vintage(data.get("vintage"))
+        size = plus_lookup.volume(data.get("volume"))
+        if not any(q.values()):
+            raise ApiError(400, "Enter a wine name, article number or barcode")
+        candidates = []
+        for w in list_wines():
+            c = plus_lookup.normalize(w, "cellar")
+            if c:
+                c["existingId"] = w["id"]
+                c["quantity"] = w["quantity"]
+                candidates.append(c)
+        catalog = db.run("SELECT payload FROM wc_plus_catalog", fetch="all")
+        candidates.extend(json.loads(r["payload"]) for r in catalog)
+        local = plus_lookup.ranked(candidates, q, year, size)
+        warning = ""
+        if data.get("web") and plus_lookup.web_available():
+            try:
+                local = plus_lookup.ranked(local + plus_lookup.web_search(q, year, size), q, year, size, limit=12)
+            except plus_lookup.LookupError as e:
+                warning = str(e)
+        return {"candidates": local, "webAvailable": plus_lookup.web_available(),
+                "requiresConfirmation": True, "warning": warning}
+    except plus_lookup.LookupError as e:
+        raise ApiError(400, str(e))
+
+
+@atomic
+def import_catalog(data):
+    if data.get("authorized") is not True:
+        raise ApiError(400, "Confirm that you have permission to use this catalogue.")
+    rows = data.get("products")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 50000:
+        raise ApiError(400, "Provide between 1 and 50000 products.")
+    products = []
+    for row in rows:
+        c = plus_lookup.normalize(row, "catalog")
+        if c:
+            c["sourceName"] = c["sourceName"] or txt(data.get("sourceName"), 120)
+            c["asOf"] = c["asOf"] or txt(data.get("asOf"), 30)
+            products.append(c)
+    if not products:
+        raise ApiError(400, "No valid products in the catalogue.")
+    db.run("DELETE FROM wc_plus_catalog")
+    for c in products:
+        k = json.dumps([c["article"], c["ean"], *plus_lookup.identity(c)], ensure_ascii=False)
+        db.run("INSERT INTO wc_plus_catalog (k, payload) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET payload=excluded.payload",
+               (k, json.dumps(c, ensure_ascii=False)))
+    return {"products": db.run("SELECT COUNT(*) AS n FROM wc_plus_catalog", fetch="one")["n"], "skipped": len(rows)-len(products)}
+
 
 
 def now():
@@ -389,7 +515,8 @@ def wine_json(r, stock=None):
         "iwine": r.get("iwine"),
         "color": r["color"],
         "type": r.get("type") or r["color"],
-        "vintage": "NV" if r.get("vintage") in (None, 0) else r["vintage"],
+        "vintage": "Unknown" if r.get("vintage_unknown") else ("NV" if r.get("vintage") in (None, 0) else r["vintage"]),
+        "lookup": saved_lookup(r.get("lookup_json")),
         "producer": r["producer"],
         "wine": r.get("wine") or "",
         "varietal": r.get("varietal") or "",
@@ -449,8 +576,9 @@ def clean_wine(data, partial=False):
             raise ApiError(400, "Colour must be one of " + ", ".join(COLORS))
         out["color"] = c
     if "vintage" in data or not partial:
-        v = data.get("vintage", "NV")
-        if v in ("NV", "nv", None, "", 0, 1001):
+        v = data.get("vintage", "Unknown" if PLUS else "NV")
+        out["vintage_unknown"] = int(v == "Unknown" or (PLUS and v in (None, "")))
+        if v in ("Unknown", "NV", "nv", None, "", 0, 1001):
             out["vintage"] = None
         else:
             try:
@@ -471,6 +599,8 @@ def clean_wine(data, partial=False):
     for key in ("wine", "varietal", "designation", "vineyard", "country", "region", "subregion", "appellation", "size", "location"):
         if key in data:
             out[key] = txt(data[key], 300)
+    if "lookup" in data:
+        out["lookup_json"] = lookup_payload(data["lookup"])
     if "notes" in data:
         out["notes"] = txt(data["notes"], 2000)
     if "ean" in data:
@@ -508,7 +638,7 @@ def clean_wine(data, partial=False):
 
 
 def label_of(r):
-    v = "NV" if r.get("vintage") in (None, 0) else str(r["vintage"])
+    v = "Unknown" if r.get("vintage_unknown") else ("NV" if r.get("vintage") in (None, 0) else str(r["vintage"]))
     full = r.get("wine") or ""
     if r["producer"] and not full.startswith(r["producer"]):
         full = (r["producer"] + " " + full).strip()
@@ -568,27 +698,31 @@ def insert_wine(cols):
     return r["id"]
 
 
+@atomic
 def create_wine(data):
     cols = clean_wine(data)
     if not cols.get("wine"):
         cols["wine"] = cols["producer"]
-    cols.setdefault("currency", "EUR")
+    cols.setdefault("currency", app_settings()[0]["currency"] if PLUS else "EUR")
     place = _place_arg(data.get("placeId")) if cols["quantity"] > 0 else None
     wid = insert_wine(cols)
     if cols["quantity"] > 0:
         add_checkin(wid, label_of(cols), "add", cols["quantity"], None, "Added to the cellar")
         if place:
             _stock_add(wid, place, cols["quantity"], txt(data.get("placeNote"), 100))
-    if data.get("fetchPicture") and cols.get("ean") and AUTO_IMAGES:
+    if not PLUS and data.get("fetchPicture") and cols.get("ean") and AUTO_IMAGES:
         attach_ean_picture(wid, cols["ean"])
     wake.set()
     price_wake.set()
     return wine_json(get_wine(wid))
 
 
+@atomic
 def update_wine(wid, data):
-    get_wine(wid)
+    previous = get_wine(wid)
     cols = clean_wine(data, partial=True)
+    if "lookup_json" not in cols and any(k in cols and cols[k] != previous.get(k) for k in ("producer", "wine", "vintage", "vintage_unknown", "size", "varietal", "color")):
+        cols["lookup_json"] = None
     if "quantity" in cols:
         raise ApiError(400, "Use the adjust action to change the bottle count")
     if not cols:
@@ -606,6 +740,7 @@ def add_checkin(wid, label, kind, delta, rating, note):
     )
 
 
+@atomic
 def adjust_wine(wid, data):
     r = get_wine(wid)
     try:
@@ -645,6 +780,7 @@ def adjust_wine(wid, data):
     return wine_json(get_wine(wid))
 
 
+@atomic
 def delete_wine(wid):
     r = get_wine(wid)
     add_checkin(None, label_of(r), "delete", -(r["quantity"] or 0), None, "Wine deleted from the cellar")
@@ -682,6 +818,7 @@ def decode_csv(raw):
     raise ApiError(400, "Could not read the file as text")
 
 
+@atomic
 def import_csv(raw):
     text = decode_csv(raw)
     reader = csv.DictReader(io.StringIO(text))
@@ -722,7 +859,7 @@ def import_csv(raw):
             lv = 0
         qty_total = sum(max(0, int(num(x.get("Quantity")))) for x in rows_)
         cols = {
-            "color": color, "type": txt(r.get("Type"), 60) or color, "vintage": None if v in (0, 1001) else v,
+            "color": color, "type": txt(r.get("Type"), 60) or color, "vintage": None if v in (0, 1001) else v, "vintage_unknown": int(PLUS and not r.get("Vintage")),
             "producer": txt(r.get("Producer"), 200), "wine": txt(r.get("Wine"), 300), "varietal": txt(r.get("Varietal"), 200),
             "designation": txt(r.get("Designation")), "vineyard": txt(r.get("Vineyard")), "country": txt(r.get("Country")),
             "region": txt(r.get("Region")), "subregion": txt(r.get("SubRegion")), "appellation": txt(r.get("Appellation")),
@@ -838,7 +975,7 @@ def _place_reading(entity):
 
 def place_json(p, bottles=0, readings=True):
     return {"id": p["id"], "name": p["name"], "kind": p["kind"], "tempEntity": p.get("temp_entity") or "", "humEntity": p.get("hum_entity") or "",
-            "bottles": bottles,
+            "bottles": bottles, "capacity": p.get("capacity"), "hardLimit": bool(p.get("hard_limit")),
             "temp": _place_reading(p.get("temp_entity")) if readings else None,
             "humidity": _place_reading(p.get("hum_entity")) if readings else None}
 
@@ -877,7 +1014,41 @@ def _place_fields(data, partial=False):
             if v and not ENTITY_RE.match(v):
                 raise ApiError(400, "That does not look like a sensor name. It should look like sensor.fridge_temperature")
             out[col] = v
+    if "capacity" in data:
+        out["capacity"] = None if data["capacity"] in (None, "") else clean_int(data["capacity"], 1, 99999, "Capacity")
+    if "hardLimit" in data:
+        out["hard_limit"] = int(data["hardLimit"] is True)
     return out
+
+
+def _validate_capacity(p, bottles):
+    if p.get("hard_limit"):
+        if not p.get("capacity"):
+            raise ApiError(400, "A hard limit requires a capacity.")
+        if bottles > p["capacity"]:
+            raise ApiError(409, "%s: %s bottles maximum (requested %s)." % (p["name"], p["capacity"], bottles))
+
+
+def _place_count(pid):
+    return int(db.run("SELECT COALESCE(SUM(qty), 0) AS n FROM wc_stock WHERE place_id = ?", (pid,), fetch="one")["n"])
+
+
+def _check_capacity(pid, incoming):
+    _validate_capacity(get_place(pid), _place_count(pid) + incoming)
+
+
+def seed_fridge():
+    if not PLUS or meta_get("plus_initialized"):
+        return
+    with db.transaction():
+        if not db.run("SELECT COUNT(*) AS n FROM wc_places", fetch="one")["n"] and not db.run("SELECT COUNT(*) AS n FROM wc_wines", fetch="one")["n"]:
+            for i, name in enumerate(["Displayhylla", "Hylla 2", "Hylla 3", "Hylla 4", "Hylla 5"], 1):
+                db.run("INSERT INTO wc_places (name, kind, pos, capacity, hard_limit) VALUES (?, ?, ?, ?, ?)",
+                       (name, "fridge", i, 6 if i == 1 else 20, int(i == 1)))
+            st = app_settings()[0]
+            st.update(country="SE", currency="SEK", places=True)
+            meta_set("app_settings", json.dumps(st))
+        meta_set("plus_initialized", "1")
 
 
 def _name_free(name, skip=None):
@@ -886,9 +1057,11 @@ def _name_free(name, skip=None):
             raise ApiError(409, "There is already a place called " + p["name"])
 
 
+@atomic
 def create_place(data):
     f = _place_fields(data)
     _name_free(f["name"])
+    _validate_capacity(f, 0)
     n = db.run("SELECT COALESCE(MAX(pos), 0) AS m FROM wc_places", fetch="one")["m"]
     f["pos"] = n + 1
     names = list(f)
@@ -896,9 +1069,11 @@ def create_place(data):
     return places_state()
 
 
+@atomic
 def update_place(pid, data):
-    get_place(pid)
+    prev = get_place(pid)
     f = _place_fields(data, partial=True)
+    _validate_capacity(dict(prev, **f), _place_count(pid))
     if not f:
         raise ApiError(400, "Nothing to update")
     if "name" in f:
@@ -909,6 +1084,7 @@ def update_place(pid, data):
     return places_state()
 
 
+@atomic
 def order_places(data):
     ids = data.get("ids")
     if not isinstance(ids, list):
@@ -919,6 +1095,7 @@ def order_places(data):
     return places_state()
 
 
+@atomic
 def delete_place(pid, data):
     get_place(pid)
     n = db.run("SELECT COALESCE(SUM(qty), 0) AS n FROM wc_stock WHERE place_id = ?", (pid,), fetch="one")["n"]
@@ -946,6 +1123,7 @@ def _stock_row(wid, pid):
 
 def _stock_add(wid, pid, qty, note=None):
     """Put qty bottles of a wine in a place (adds to what is there). A given note replaces the shelf note."""
+    _check_capacity(pid, qty)
     row = _stock_row(wid, pid)
     if row:
         db.run("UPDATE wc_stock SET qty = ?, note = ? WHERE id = ?", (row["qty"] + qty, (note if note is not None else row.get("note")), row["id"]))
@@ -991,6 +1169,7 @@ def _place_arg(v, label="Place"):
     return pid
 
 
+@atomic
 def move_stock(wid, data):
     r = get_wine(wid)
     src = _place_arg(data.get("from"), "From")
@@ -1008,9 +1187,35 @@ def move_stock(wid, data):
             _stock_take(wid, src, qty)
         if dst is not None:
             _stock_add(wid, dst, qty, note)
+    if PLUS and src != dst:
+        add_checkin(wid, label_of(r), "move", 0, None, "%s → %s (%s)" % (_place_name(src), _place_name(dst), qty))
     return wine_json(get_wine(wid))
 
 
+def _place_name(pid):
+    return get_place(pid)["name"] if pid else "Unplaced"
+
+
+@atomic
+def swap_stock(data):
+    a = clean_int(data.get("wineA"), 1, 10**12, "Wine A")
+    b = clean_int(data.get("wineB"), 1, 10**12, "Wine B")
+    pa = _place_arg(data.get("placeA"))
+    pb = _place_arg(data.get("placeB"))
+    if not pa or not pb or pa == pb or a == b:
+        raise ApiError(400, "Choose two different wines in two different places.")
+    wa, wb = get_wine(a), get_wine(b)
+    qty = clean_int(data.get("qty", 1), 1, 9999, "Bottles")
+    _stock_take(a, pa, qty)
+    _stock_take(b, pb, qty)
+    _stock_add(a, pb, qty)
+    _stock_add(b, pa, qty)
+    for wid, w, src, dst in ((a, wa, pa, pb), (b, wb, pb, pa)):
+        add_checkin(wid, label_of(w), "move", 0, None, "%s → %s (%s)" % (_place_name(src), _place_name(dst), qty))
+    return {"swapped": qty, "places": places_state(readings=False)["places"]}
+
+
+@atomic
 def bulk_move(data):
     """Move bottles for many wines at once (the wines currently shown). from: 'unplaced', 'any' or a place id."""
     ids = data.get("wineIds")
@@ -1052,11 +1257,14 @@ def bulk_move(data):
                 _stock_take(wid, pid, q)
             if dst is not None:
                 _stock_add(wid, dst, n)
+            if PLUS:
+                add_checkin(wid, label_of(get_wine(wid)), "move", 0, None, "→ %s (%s)" % (_place_name(dst), n))
             moved += n
             wines_n += 1
     return {"moved": moved, "wines": wines_n}
 
 
+@atomic
 def set_stock_note(wid, pid, data):
     get_wine(wid)
     row = _stock_row(wid, pid)
@@ -1137,7 +1345,7 @@ def export_csv():
             wr.writerow([
                 r.get("iwine") or "wc-%d" % r["id"], t, r["color"], cat, r.get("size") or "750ml", r.get("currency") or "EUR",
                 "%g" % (r.get("value") or 0), "%g" % (r.get("price") or 0), n,
-                r["vintage"] if r.get("vintage") else 1001, r.get("wine") or "", r["producer"], r.get("varietal") or "",
+                r["vintage"] if r.get("vintage") else ("" if r.get("vintage_unknown") else 1001), r.get("wine") or "", r["producer"], r.get("varietal") or "",
                 r.get("designation") or "", r.get("vineyard") or "", r.get("country") or "", r.get("region") or "",
                 r.get("subregion") or "", r.get("appellation") or "", r.get("begin_consume") or "", r.get("end_consume") or "",
                 r.get("like_votes") or 0, "" if r.get("like_percent") is None else "%g" % r["like_percent"],
@@ -1693,9 +1901,9 @@ HA_SENSORS = [
     ("value", "Estimated value", "mdi:cash-multiple", "$"),
 ]
 SENSOR_LISTS = {"drink_soon": "soonWines", "past_peak": "pastWines"}
-STATE_TOPIC = "wine_cellar/state"
-LIST_TOPIC = "wine_cellar/list/%s"
-DISCOVERY_TOPIC = "homeassistant/sensor/wine_cellar/%s/config"
+STATE_TOPIC = MQTT_PREFIX + "/state"
+LIST_TOPIC = MQTT_PREFIX + "/list/%s"
+DISCOVERY_TOPIC = "homeassistant/sensor/" + MQTT_PREFIX + "/%s/config"
 NO_BROKER = ("No MQTT broker was found. Install the Mosquitto broker app and add the MQTT integration in Home Assistant, then restart Wine Cellar.")
 _sensors = {"hash": "", "sent": False, "unit": "", "last": None, "error": ""}
 _sensors_lock = threading.Lock()
@@ -1755,11 +1963,13 @@ def mqtt_broker():
 
 
 def _sensor_discovery(unit):
-    dev = {"identifiers": ["wine_cellar"], "name": "Wine Cellar", "manufacturer": "Wine Cellar app", "model": "Cellar", "sw_version": VERSION}
+    dev = {"identifiers": [MQTT_PREFIX], "name": "Wine Cellar Plus" if PLUS else "Wine Cellar", "manufacturer": "Wine Cellar app", "model": "Cellar", "sw_version": VERSION}
     msgs = []
     for key, name, icon, u in HA_SENSORS:
-        cfg = {"name": name, "unique_id": "wine_cellar_" + key, "state_topic": STATE_TOPIC, "value_template": "{{ value_json.%s }}" % key,
+        cfg = {"name": name, "unique_id": MQTT_PREFIX + "_" + key, "state_topic": STATE_TOPIC, "value_template": "{{ value_json.%s }}" % key,
                "icon": icon, "state_class": "measurement", "unit_of_measurement": unit if u == "$" else u, "device": dev}
+        if PLUS:
+            cfg["default_entity_id"] = "sensor." + MQTT_PREFIX + "_" + key
         if key in SENSOR_LISTS:
             cfg["json_attributes_topic"] = LIST_TOPIC % key
         msgs.append((DISCOVERY_TOPIC % key, json.dumps(cfg), True))
@@ -1770,7 +1980,46 @@ def _publish(msgs):
     b = mqtt_broker()
     if not b:
         raise mqtt.MqttError(NO_BROKER)
-    mqtt.publish_all(b["host"], b["port"], msgs, b["user"], b["password"], b["ssl"])
+    mqtt.publish_all(b["host"], b["port"], msgs, b["user"], b["password"], b["ssl"], client_id=MQTT_PREFIX)
+
+
+def _wine_sensor_ids():
+    try:
+        return set(int(x) for x in json.loads(meta_get("plus_mqtt_ids") or "[]"))
+    except (ValueError, TypeError):
+        return set()
+
+
+def _wine_sensor_messages(wines, announce):
+    current = {w["id"] for w in wines}
+    previous = _wine_sensor_ids()
+    places = {p["id"]: p["name"] for p in places_state(readings=False)["places"]}
+    msgs = []
+    dev = {"identifiers": [MQTT_PREFIX], "name": "Wine Cellar Plus", "manufacturer": "Wine Cellar Plus", "model": "Cellar", "sw_version": VERSION}
+    for w in wines:
+        wid = w["id"]
+        key = "wine_" + str(wid)
+        topic = MQTT_PREFIX + "/wine/" + str(wid)
+        if announce or wid not in previous:
+            cfg = {"name": ("%s %s %s" % (w["producer"], w["wine"] if not w["wine"].startswith(w["producer"]) else w["wine"][len(w["producer"]):].strip(), w["vintage"])).strip(), "unique_id": MQTT_PREFIX + "_" + key,
+                   "default_entity_id": "sensor." + MQTT_PREFIX + "_" + key,
+                   "state_topic": topic, "json_attributes_topic": topic,
+                   "value_template": "{{ value_json.quantity }}", "icon": "mdi:bottle-wine",
+                   "unit_of_measurement": "bottles", "device": dev, "expire_after": 240}
+            msgs.append((DISCOVERY_TOPIC % key, json.dumps(cfg), True))
+        data = {k:w[k] for k in ("id", "producer", "wine", "vintage", "size", "color", "type", "country", "region", "appellation", "varietal", "quantity", "begin", "end", "status", "value", "currency")}
+        data["locations"] = [{"name": places.get(s["placeId"], ""), "quantity": s["qty"]} for s in w["stock"]]
+        data["unplaced"] = max(0, w["quantity"] - sum(s["qty"] for s in w["stock"]))
+        data["wine_name"] = w["producer"] + " · " + w["wine"] + " · " + str(w["vintage"])
+        if w.get("lookup"):
+            data["source"] = w["lookup"].get("sourceName") or w["lookup"].get("source")
+            data["abv"] = w["lookup"].get("abv")
+            data["taste"] = w["lookup"].get("taste")
+            data["food_pairing"] = w["lookup"].get("usage")
+        msgs.append((topic, json.dumps(data, ensure_ascii=False), True))
+    for wid in previous - current:
+        msgs.extend([(DISCOVERY_TOPIC % ("wine_" + str(wid)), b"", True), (MQTT_PREFIX + "/wine/" + str(wid), b"", True)])
+    return msgs, current
 
 
 def ha_sensors_publish(force=False):
@@ -1782,14 +2031,20 @@ def ha_sensors_publish(force=False):
     digest = json.dumps([state, num["soonWines"], num["pastWines"], num["currency"]], sort_keys=True)
     with _sensors_lock:
         announce = force or not _sensors["sent"] or _sensors["unit"] != num["currency"]
-        if not announce and digest == _sensors["hash"]:
+        if not PLUS and not announce and digest == _sensors["hash"]:
             return False
         msgs = _sensor_discovery(num["currency"]) if announce else []
         msgs.append((STATE_TOPIC, json.dumps(state), True))
         for key, field in SENSOR_LISTS.items():
             msgs.append((LIST_TOPIC % key, json.dumps({"wines": num[field]}), True))
+        current = set()
+        if PLUS:
+            wine_msgs, current = _wine_sensor_messages([w for w in list_wines() if w["quantity"] > 0], announce)
+            msgs.extend(wine_msgs)
         try:
             _publish(msgs)
+            if PLUS:
+                meta_set("plus_mqtt_ids", json.dumps(sorted(current)))
         except mqtt.MqttError as e:
             _sensors.update(sent=False, hash="", error=str(e))
             raise
@@ -1802,13 +2057,18 @@ def ha_sensors_remove():
     msgs = [(DISCOVERY_TOPIC % key, b"", True) for key, _, _, _ in HA_SENSORS] + [(STATE_TOPIC, b"", True)] + [(LIST_TOPIC % k, b"", True) for k in SENSOR_LISTS]
     with _sensors_lock:
         _sensors.update(sent=False, hash="", unit="")
+        if PLUS:
+            extra, _ = _wine_sensor_messages([], False)
+            msgs.extend(extra)
         _publish(msgs)
+        if PLUS:
+            meta_set("plus_mqtt_ids", "[]")
 
 
 def ha_sensors_state():
     num = cellar_numbers()
     return {"enabled": sensors_enabled(), "broker": bool(mqtt_broker()), "last": _sensors["last"], "error": _sensors["error"],
-            "values": {k: num[k] for k, _, _, _ in HA_SENSORS}, "currency": num["currency"], "entities": ["sensor.wine_cellar_" + k for k, _, _, _ in HA_SENSORS]}
+            "values": {k: num[k] for k, _, _, _ in HA_SENSORS}, "currency": num["currency"], "entities": ["sensor." + MQTT_PREFIX + "_" + k for k, _, _, _ in HA_SENSORS] + (["sensor." + MQTT_PREFIX + "_wine_" + str(w["id"]) for w in list_wines() if w["quantity"] > 0] if PLUS else [])}
 
 
 def save_ha_sensors(data):
@@ -1994,7 +2254,7 @@ def restore_backup(raw, confirm=""):
             continue
         place_ids.add(pid)
         kind = p.get("kind") if p.get("kind") in PLACE_KINDS else "other"
-        place_rows.append((pid, name, kind, i, txt(p.get("tempEntity"), 80) or None, txt(p.get("humEntity"), 80) or None))
+        place_rows.append((pid, name, kind, i, txt(p.get("tempEntity"), 80) or None, txt(p.get("humEntity"), 80) or None, clean_int(p["capacity"], 1, 99999, "Capacity") if p.get("capacity") is not None else None, int(p.get("hardLimit") is True)))
     wine_rows, stock_rows, image_rows, wine_ids, iwines, stocked = [], [], [], set(), set(), {}
     for w in _rows(doc, "wines"):
         wid, producer = _int(w.get("id")), txt(w.get("producer"), 200)
@@ -2019,9 +2279,9 @@ def restore_backup(raw, confirm=""):
         ean = re.sub(r"\D", "", str(w.get("ean") or ""))
         wine_rows.append((wid, iw, color, txt(w.get("type"), 80) or color, vin, producer, txt(w.get("wine"), 300), txt(w.get("varietal"), 300),
                           txt(w.get("designation"), 300), txt(w.get("vineyard"), 300), txt(w.get("country"), 300), txt(w.get("region"), 300),
-                          txt(w.get("subregion"), 300), txt(w.get("appellation"), 300), txt(w.get("size"), 40) or "750ml", txt(w.get("currency"), 8) or "EUR",
+                          txt(w.get("subregion"), 300), txt(w.get("appellation"), 300), txt(w.get("size"), 40), txt(w.get("currency"), 8) or "EUR",
                           max(0.0, num(w.get("value"))), max(0.0, num(w.get("price"))), qty, window[0], window[1], lp, _int(w.get("likeVotes"), 0),
-                          txt(w.get("location"), 300), txt(w.get("notes"), 2000), ean if 8 <= len(ean) <= 14 else "", stamp, stamp))
+                          txt(w.get("location"), 300), txt(w.get("notes"), 2000), ean if 8 <= len(ean) <= 14 else "", stamp, stamp, int(w.get("vintage") == "Unknown"), lookup_payload(w.get("lookup"))))
         have = {}
         for s in (w.get("stock") if isinstance(w.get("stock"), list) else []):
             pid, q = _int(s.get("placeId")) if isinstance(s, dict) else None, _int(s.get("qty"), 0) if isinstance(s, dict) else 0
@@ -2039,6 +2299,11 @@ def restore_backup(raw, confirm=""):
             if data and len(data) <= IMG_MAX and mime in ("image/jpeg", "image/png", "image/webp", "image/gif"):
                 src = w.get("picture") if w.get("picture") in ("upload", "web") else "upload"
                 image_rows.append((wid, data, mime, src, txt(w.get("pictureUrl"), 500) or None, txt(w.get("pictureCredit"), 300) or None, stamp))
+    counts = {}
+    for _, pid, qty, _ in stock_rows:
+        counts[pid] = counts.get(pid, 0) + qty
+    for p in place_rows:
+        _validate_capacity({"name": p[1], "capacity": p[6], "hard_limit": p[7]}, counts.get(p[0], 0))
     checkin_rows = []
     for c in _rows(doc, "checkins"):
         cid, delta = _int(c.get("id")), _int(c.get("delta"))
@@ -2077,10 +2342,10 @@ def restore_backup(raw, confirm=""):
         try:
             for t in ("wc_stock", "wc_tags", "wc_reviews", "wc_checkins", "wc_images", "wc_prices", "wc_price_log", "wc_places", "wc_wines"):
                 cur.execute("DELETE FROM " + t)
-            put("INSERT INTO wc_places (id, name, kind, pos, temp_entity, hum_entity) VALUES (?, ?, ?, ?, ?, ?)", place_rows)
+            put("INSERT INTO wc_places (id, name, kind, pos, temp_entity, hum_entity, capacity, hard_limit) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", place_rows)
             put("INSERT INTO wc_wines (id, iwine, color, type, vintage, producer, wine, varietal, designation, vineyard, country, region, subregion, appellation, size, "
-                "currency, value, price, quantity, begin_consume, end_consume, like_percent, like_votes, location, notes, ean, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", wine_rows)
+                "currency, value, price, quantity, begin_consume, end_consume, like_percent, like_votes, location, notes, ean, created_at, updated_at, vintage_unknown, lookup_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", wine_rows)
             put("INSERT INTO wc_stock (wine_id, place_id, qty, note) VALUES (?, ?, ?, ?)", stock_rows)
             put("INSERT INTO wc_images (wine_id, data, mime, source, source_url, credit, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)", image_rows)
             put("INSERT INTO wc_checkins (id, wine_id, label, kind, delta, rating, note, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", checkin_rows)
@@ -2233,18 +2498,25 @@ def pick_product(w, products):
         if not img:
             continue
         cats = " ".join(p.get("categories_tags") or [])
-        if not re.search(r"wine|champagne|cremant|alcoholic", cats):
+        if not re.search(r"wine|champagne|cremant" if PLUS else r"wine|champagne|cremant|alcoholic", cats):
             continue
         hay = set(tokens((p.get("brands") or "") + " " + (p.get("product_name") or "")))
         if not ptoks or not all(t in hay for t in ptoks):
             continue
         if not name_fits(w, hay):
             continue
+        if PLUS:
+            actual = plus_lookup.volume(p.get("quantity"))
+            expected = plus_lookup.volume(w.get("size"))
+            if actual and expected and actual != expected:
+                continue
         score = sum(1 for t in rest if t in hay)
         years = re.findall(r"\b(?:19|20)\d\d\b", p.get("product_name") or "")
         if vint and str(vint) in years:
             score += 3
         elif vint and years:
+            if PLUS:
+                continue
             score -= 1
         if best is None or score > best[0]:
             best = (score, p, img)
@@ -2288,7 +2560,15 @@ def find_picture(wid, force=False):
     cur = db.run("SELECT source FROM wc_images WHERE wine_id = ?", (wid,), fetch="one")
     if cur and not force and cur["source"] in ("upload", "web", "removed"):
         return False
-    hit = off_search(w)
+    hit = None
+    if PLUS and w.get("ean"):
+        result = product_query("/api/v2/product/%s.json?fields=%s,quantity" % (w["ean"], FIELDS))
+        product = result.get("product") or {}
+        match = pick_product(w, [product])
+        if match:
+            hit = (match[1], match[2])
+    if not hit:
+        hit = off_search(w)
     if not hit:
         if not cur or cur["source"] in ("none",):
             save_image(wid, None, "none")
@@ -2297,7 +2577,14 @@ def find_picture(wid, force=False):
     data = http_get(img_url)
     if not sniff(data):
         raise NetError("not an image")
-    save_image(wid, data, "web", IMG_API + "/product/" + quote(str(p.get("code") or "")), "Open Food Facts (CC BY-SA)")
+    with db.lock:
+        if PLUS and not force:
+            existing = db.run("SELECT source FROM wc_images WHERE wine_id = ?", (wid,), fetch="one")
+            if existing and existing["source"] in ("upload", "web", "removed"):
+                return False
+        if PLUS and not db.run("SELECT id FROM wc_wines WHERE id = ?", (wid,), fetch="one"):
+            return False
+        save_image(wid, data, "web", IMG_API + "/product/" + quote(str(p.get("code") or "")), "Open Food Facts (CC BY-SA)")
     return True
 
 
@@ -2663,7 +2950,7 @@ def price_worker():
 def app_config():
     n = db.run("SELECT COUNT(*) AS n FROM wc_sb", fetch="one")["n"]
     st, saved = app_settings()
-    return {"eurSek": st["sekRate"], "settings": st, "settingsSaved": saved, "autoPrices": AUTO_PRICES, "sbProducts": n, "sbUpdated": meta_get("sb_refreshed"), "labelAi": label_ai_on(), "labelProvider": LABEL_PROVIDER}
+    return {"eurSek": st["sekRate"], "settings": st, "settingsSaved": saved, "autoPrices": AUTO_PRICES, "sbProducts": n, "sbUpdated": meta_get("sb_refreshed"), "labelAi": label_ai_on(), "labelProvider": "openai" if PLUS and plus_lookup.KEY else LABEL_PROVIDER, "plus": PLUS, "webLookup": plus_lookup.web_available(), "catalogProducts": db.run("SELECT COUNT(*) AS n FROM wc_plus_catalog", fetch="one")["n"]}
 
 
 # ---------------------------------------------------------------- label photo, read by Gemini or Claude
@@ -2807,6 +3094,14 @@ def read_label_claude(blob):
 
 
 def read_label(blob):
+    if PLUS and plus_lookup.KEY:
+        mime = sniff(blob or b"")
+        if not mime:
+            raise ApiError(400, "That is not a picture")
+        try:
+            return clean_label(plus_lookup.vision(blob, mime))
+        except plus_lookup.LookupError as e:
+            raise ApiError(502, str(e))
     if LABEL_PROVIDER == "claude":
         return read_label_claude(blob)
     if not LABEL_KEY:
@@ -2934,6 +3229,15 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["health"] and method == "GET":
             db.run("SELECT 1 AS ok", fetch="one")
             return self._send(200, {"ok": True})
+        if parts == ["plus", "lookup"] and method == "POST":
+            return self._send(200, wine_lookup(self._json()))
+        if parts == ["plus", "catalog"]:
+            if method == "GET":
+                return self._send(200, {"products": db.run("SELECT COUNT(*) AS n FROM wc_plus_catalog", fetch="one")["n"]})
+            if method == "POST":
+                return self._send(200, import_catalog(self._json()))
+        if parts == ["places", "swap"] and method == "POST":
+            return self._send(200, swap_stock(self._json()))
         if parts == ["wines"]:
             if method == "GET":
                 return self._send(200, {"wines": list_wines()})
@@ -3020,6 +3324,8 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["config"] and method == "GET":
             return self._send(200, app_config())
         if parts == ["sb", "refresh"] and method == "POST":
+            if PLUS:
+                raise ApiError(410, "Use a permitted catalogue instead.")
             price_wake.set()
             return self._send(202, {"started": True})
         if len(parts) == 2 and parts[0] == "ean" and method == "GET":
@@ -3155,6 +3461,7 @@ def main():
     for attempt in range(1, 31):
         try:
             db.init_schema()
+            seed_fridge()
             break
         except Exception as e:
             log("Database not ready (%d/30): %s: %s" % (attempt, type(e).__name__, str(e)[:160]))

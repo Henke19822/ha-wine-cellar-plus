@@ -1,5 +1,14 @@
 # Changelog
 
+## Plus 0.1.0 (preview)
+- Source-aware lookup, optional OpenAI vision and web search, local permitted catalogues.
+- Explicit vintage and bottle format confirmation; unknown vintage is not non-vintage.
+- Separate identification and product photos.
+- Default five-shelf fridge, hard/soft capacities, atomic swaps and movement history.
+- Separate app/MQTT namespace, per-wine sensors and cleanup.
+
+## Upstream history
+
 ## 0.19.15
 - Reading labels with Claude copes with answers that come with extra text, and leaves a clue in the app log if it still fails.
 

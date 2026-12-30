@@ -1,3 +1,18 @@
+# Wine Cellar Plus — preview 0.1.0
+
+This app is a separate Apache-2.0 fork of Niklas Schwarz's Wine Cellar.
+See [Plus setup and limitations](https://github.com/Henke19822/ha-wine-cellar-plus/blob/main/PLUS.md).
+Install alongside the original; no existing data is migrated automatically.
+Use the Configuration tab to set your optional OpenAI API key/model and enable web lookup.
+The old Systembolaget mirror is disabled. Identification photos are never stored as presentation images in the new registration flow.
+Enabling web lookup and/or a cloud label reader sends the relevant query or photo to the configured provider and can incur separate API costs.
+
+---
+
+## Upstream reference
+
+The following content is retained from the original application; the Plus instructions above take precedence.
+
 # Wine Cellar
 
 Your cellar is yours: it is kept in one file on your own Home Assistant, with no account, no cloud service and no tracking, and you can export it or delete it at any time. The few optional things that use the internet are listed under *Privacy* below.

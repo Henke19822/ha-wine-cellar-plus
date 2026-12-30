@@ -13,9 +13,12 @@ jobs:
         with:
           python-version: "3.12"
       - name: API tests
-        run: python3 test_api.py
+        run: |
+          python3 test_api.py
+          python3 test_plus.py
       - name: Browser tests
         run: |
           pip install playwright
           playwright install --with-deps chromium
           python3 test_ui.py
+          python3 test_plus_ui.py

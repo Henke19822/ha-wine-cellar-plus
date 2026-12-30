@@ -1,0 +1,71 @@
+# Wine Cellar Plus 0.1.0 — initial preview
+
+This fork preserves Niklas Schwarz's work under Apache-2.0. It is not a production release yet. Original installation is unaffected.
+
+## Setup
+
+1. Install the separate Wine Cellar Plus app from this fork after the preview branch is merged.
+2. Start the app. A new empty database is initialized with Swedish country/currency and storage locations. Set the UI language to Swedish in Appearance if necessary.
+3. For fully automatic web identification, create an OpenAI API key in your own API account (API billing is separate from ChatGPT Plus). Do not share the key in GitHub or chat. In the app Configuration, enter `openai_lookup_key`, select an available image-input and web-search compatible Responses API model with `openai_lookup_model`, set `web_lookup: true`, save and restart. The preview default model is configurable; your API account must have access to it. Verify the first lookup before relying on it. If you have an existing Gemini or Claude label-reading setup it still works with its respective key; the OpenAI key takes precedence. Without cloud keys, on-device OCR and local catalogue search still work.
+4. Register a bottle: Add wine → Identify wine. Type its name, Systembolaget article number/link, or take an identification photo. Confirm the right result, vintage and size. Add bottle count and location and save. An unknown year differs from explicit NV. Missing or conflicting values require your review. The product photo is separate from the identification photo.
+5. For Home Assistant sensors: app menu → Alerts / Home Assistant sensors → switch on and save. Requires working MQTT broker and Home Assistant MQTT integration. The app publishes summary sensors and one additional sensor for each stocked wine record. The sensor state is the count, with producer, wine, vintage, format, country, grapes, locations, drinking status, value, and available tasting data in attributes. Entity IDs are proposed as `sensor.wine_cellar_plus_wine_123` (HA can assign a different ID). The MQTT namespace is separate from the original. Existing HA MCP can read exposed sensors if authorized; no new MCP needed.
+
+## Storage
+
+| Default place | Capacity |
+|---|---|
+| Displayhylla | 6 bottles, enforced |
+| Hylla 2–5 | 20 bottles suggested per shelf, may exceed |
+
+Change capacities in Storage places. Move individual bottles with existing Move functionality. In Storage places, choose Swap bottles to exchange one bottle between different shelves, even if both are full. All stock changes roll back on capacity errors; swaps record two zero-delta movement events. The five default shelves are seeded only once on an empty database.
+
+## Catalogue and source policy
+
+No direct connection to Systembolaget's internal endpoints; the old community price mirror is disabled, as availability, currency and vintage may be stale and automated access requires permission. A Systembolaget product URL is parsed locally; no request is sent to Systembolaget. To retrieve exact Systembolaget-specific product fields (article ID, current price, vintage, etc.), use a catalogue from a source that you are authorized to import. Without such a catalogue the name from the link can be searched against producer/importer documentation, but an article-only search may yield no result. There is no bundled official catalogue/API access in this preview.
+
+Import/export → Import permitted wine catalogue (JSON). The selected file must have `products` and may have `sourceName`, `asOf`. Example is fictional:
+
+```json
+{
+  "sourceName": "Authorized example catalogue",
+  "asOf": "2026-12-30",
+  "products": [
+    {
+      "producer": "Example Estate",
+      "name": "Example Reserve",
+      "article": "123401",
+      "vintage": 2020,
+      "volume": 750,
+      "color": "Red",
+      "style": "Dry",
+      "country": "France",
+      "region": "Example Region",
+      "varietal": "Syrah",
+      "abv": 13.5,
+      "taste": "Dark fruit and pepper",
+      "usage": "Roasted meat",
+      "price": 149,
+      "sourceUrl": "https://example.com/wine"
+    }
+  ]
+}
+```
+
+Catalogue import replaces the catalogue, never the cellar. Max request size 8 MiB / 50,000 rows. The uploaded dataset is stored locally, not bundled or committed. It is included in the normal HA app data backup; standalone cellar JSON exports include selected wine metadata, not the whole imported catalogue. Price suggestions do not overwrite actual purchase price.
+
+Web lookup sends the wine identity and observed vintage/format to OpenAI. It requests producer/importer/distributor sources and blocks Systembolaget, Vivino, Wine-Searcher and CellarTracker. The provider's returned links are checked against actual search citations/results. AI suggestions are not independently validated facts. Unknown values stay blank; a source link may be for a family of vintages, so verify your exact bottle. At most 25 noncached web requests per rolling day per process; limit resets on restart. Provider-side usage controls are recommended. Label reading sends the label image to the selected cloud provider (or stays in browser for local OCR); image recognition and search can incur separate costs.
+
+Automatic presentation images are fetched independently from Open Food Facts when a match exists (CC BY-SA attribution). The photo taken to identify a label is not used as the stored product photo. If a good product image is unavailable, the wine shows a placeholder; upload an image you are allowed to use. OFF images may be user-contributed rather than studio product shots. Producer catalogue image retrieval beyond OFF is not implemented in this preview.
+
+## Development and verification
+
+Run locally with Python 3, `DB_TYPE=sqlite SQLITE_PATH=/tmp/wine-plus.db WINE_CELLAR_PLUS=1 AUTO_IMAGES=0 AUTO_PRICES=0 python3 wine_cellar/app/server.py`. Open http://localhost:8099 (local testing only).
+
+- `python3 test_api.py`: upstream regression set, including data backup/restore.
+- `python3 test_plus.py`: Plus seed, rollback, swap, sourced candidate lookup, ambiguous year/size, unknown vs NV, MQTT payload and cleanup; mocked API response, no real key.
+- `python3 test_ui.py`: upstream Playwright browser checks; requires Chromium.
+- `python3 test_plus_ui.py`: Plus browser flow; requires Chromium.
+
+No live Home Assistant, real OpenAI API or actual Systembolaget catalogue has yet been tested. Test before using for your only inventory copy. PostgreSQL compatibility of the Plus additions has not been integration-tested; the normal HA app uses SQLite. If MQTT is enabled and publishing fails, retained data may be stale; active wine sensors expire after four minutes without updates. Disable sensors before uninstalling to remove retained Discovery topics. Exclude individual sensors from Recorder if desired.
+
+Upstream LICENSE/NOTICE and authorship are retained. Do not commit credentials, private cellar data, or restricted catalogue files.

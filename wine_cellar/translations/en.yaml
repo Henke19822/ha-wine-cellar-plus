@@ -22,9 +22,15 @@ configuration:
   auto_images:
     name: Look up pictures online
     description: Ask Open Food Facts (a free, open database) for a picture of each wine in stock.
-  systembolaget_prices:
-    name: Systembolaget prices
-    description: Download Systembolaget's public price list once a week and match it to your wines. Off by default.
+  openai_lookup_key:
+    name: OpenAI API key
+    description: Optional. Reads labels using OpenAI; the photo is sent to OpenAI. Separate API charges, not ChatGPT Plus.
+  openai_lookup_model:
+    name: OpenAI model
+    description: A model supporting image input and web search in the Responses API.
+  web_lookup:
+    name: Look up wine information on the web
+    description: Sends wine identity, vintage and barcode to OpenAI for sourced suggestions. Off by default.
   eur_sek_rate:
     name: EUR to SEK rate
     description: Used to turn Systembolaget prices into your currency when you choose Use as current value.
