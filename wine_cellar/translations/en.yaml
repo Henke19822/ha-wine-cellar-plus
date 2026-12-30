@@ -28,6 +28,10 @@ configuration:
   openai_lookup_model:
     name: OpenAI model
     description: A model supporting image input and web search in the Responses API.
+  brave_image_key:
+    name: Brave Search API key (optional)
+    description: >-
+      Uses Brave image search instead of OpenAI for product photos. Only wine name, producer and appellation are sent. Search plan required; separate charges may apply. Results are temporary; only original-source photos you have permission to use may be saved.
   web_lookup:
     name: Look up wine information on the web
     description: Sends wine identity, vintage and barcode to OpenAI for sourced suggestions. Off by default.

@@ -58,7 +58,7 @@ def download(url):
     conn._create_connection = lambda address, timeout, source_address=None: socket.create_connection((ips[0],443), timeout, source_address)
     try:
         path = (p.path or "/") + ("?" + p.query if p.query else "")
-        conn.request("GET", path, headers={"Accept":"image/jpeg,image/png,image/webp","User-Agent":"WineCellarPlus/0.1.3","Accept-Encoding":"identity"})
+        conn.request("GET", path, headers={"Accept":"image/jpeg,image/png,image/webp","User-Agent":"WineCellarPlus/0.1.4","Accept-Encoding":"identity"})
         r = conn.getresponse()
         if r.status != 200:  # no redirects, including redirect-to-LAN
             raise ImageError("The image source did not return a direct image (HTTP %s)." % r.status)

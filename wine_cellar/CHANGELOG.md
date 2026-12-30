@@ -1,5 +1,10 @@
 # Changelog
 
+## Plus 0.1.4 (preview)
+- Default to checked image-search option after registration; skip automatic paid lookup for an existing, removed, reusable or successfully matched free picture.
+- Optional dedicated Brave Image Search API key; OpenAI remains the wine lookup provider. No silent fallback, year-independent image query, provider/count diagnostics and bounded original-source previews. Brave lookup results are not persisted; users confirm permission for the chosen original photo.
+- Translate picture removal label.
+
 ## Plus 0.1.3 (preview)
 - Presentation image matching permits another vintage of the same cuvée and bottle format; wine data stays unchanged.
 - Prefer reuse of local photos, retry previously empty free image matches once.

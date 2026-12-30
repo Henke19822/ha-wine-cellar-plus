@@ -10,6 +10,7 @@ export AUTO_PRICES=0
 export PLUS_WEB_LOOKUP=0
 if bashio::config.true 'web_lookup'; then export PLUS_WEB_LOOKUP=1; fi
 if bashio::config.has_value 'openai_lookup_key'; then export OPENAI_LOOKUP_KEY="$(bashio::config 'openai_lookup_key')"; fi
+if bashio::config.has_value 'brave_image_key'; then export BRAVE_IMAGE_KEY="$(bashio::config 'brave_image_key')"; fi
 if bashio::config.has_value 'openai_lookup_model'; then export OPENAI_LOOKUP_MODEL="$(bashio::config 'openai_lookup_model')"; fi
 if bashio::config.has_value 'eur_sek_rate'; then export EUR_SEK="$(bashio::config 'eur_sek_rate')"; fi
 if bashio::config.has_value 'label_ai_key'; then export LABEL_AI_KEY="$(bashio::config 'label_ai_key')"; fi

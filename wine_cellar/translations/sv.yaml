@@ -28,6 +28,10 @@ configuration:
   openai_lookup_model:
     name: OpenAI-modell
     description: Modell som stöder bildinmatning och webbsökning i Responses API.
+  brave_image_key:
+    name: Brave Search API-nyckel (valfritt)
+    description: >-
+      Använder Brave bildsökning i stället för OpenAI för produktbilder. Bara vinets namn, producent och ursprungsbeteckning skickas. Kräver Search-plan; separat kostnad kan tillkomma. Sökresultaten är tillfälliga; spara endast originalbilder du har rätt att använda.
   web_lookup:
     name: Sök vinuppgifter på webben
     description: Skickar vinets namn, årgång och eventuell streckkod till OpenAI för källbelagda förslag. Avstängt som standard.

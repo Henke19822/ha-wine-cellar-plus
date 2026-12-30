@@ -12,12 +12,13 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote, urlencode
 
 KEY = os.environ.get("OPENAI_LOOKUP_KEY", "").strip()
 MODEL = os.environ.get("OPENAI_LOOKUP_MODEL", "gpt-6.3-astra").strip() or "gpt-6.3-astra"
 # Only for local mock tests. In the HA app this is fixed to the official API.
 API = os.environ.get("PLUS_OPENAI_BASE", "https://api.openai.com/v1").rstrip("/")
+BRAVE_IMAGE_KEY = os.environ.get("BRAVE_IMAGE_KEY", "").strip()
 WEB_ENABLED = os.environ.get("PLUS_WEB_LOOKUP", "0") == "1"
 BLOCKED = ("systembolaget.se", "vivino.com", "wine-searcher.com", "cellartracker.com")
 COLORS = ("Red", "White", "Rosé")
@@ -223,6 +224,10 @@ def ranked(candidates, q, year=None, size=None, limit=8):
 def web_available():
     return bool(KEY and WEB_ENABLED)
 
+def image_provider():
+    return "brave" if BRAVE_IMAGE_KEY else ("openai" if web_available() else "")
+
+
 def _responses(body, accept_partial=False):
     if not KEY:
         raise LookupError("Add an OpenAI API key in the app options first.")
@@ -393,8 +398,53 @@ def image_results(doc):
     return {"images":out,"sourcePages":pages,"diagnostics":diag}
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _brave_images(query):
+    # The key never leaves this fixed HTTPS endpoint; do not follow redirects.
+    url = "https://api.search.brave.com/res/v1/images/search?" + urlencode({
+        "q": query, "country": "ALL", "search_lang": "en", "count": 30,
+        "safesearch": "strict", "spellcheck": "false"})
+    req = urllib.request.Request(url, headers={"Accept":"application/json",
+        "X-Subscription-Token":BRAVE_IMAGE_KEY, "Accept-Encoding":"identity"})
+    try:
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=20) as r:
+            raw = r.read(2*1024*1024+1)
+        if len(raw) > 2*1024*1024:
+            raise LookupError("The lookup response was too large.")
+        doc = json.loads(raw)
+        if not isinstance(doc, dict) or doc.get("type") != "images" or not isinstance(doc.get("results"), list):
+            raise LookupError("Could not read the image search response.")
+        return doc
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            raise LookupError("Brave image search quota reached. Try later.") from None
+        raise LookupError("Brave image search returned HTTP %d. Check your API key and Search plan." % e.code) from None
+    except (urllib.error.URLError, OSError, ValueError):
+        raise LookupError("Could not reach Brave image search or read its answer.") from None
+
+
+def brave_image_results(doc):
+    # Do not keep Brave proxy images, cache its response or persist results.
+    # A user-authorized photo is downloaded separately from the original host.
+    entries = []
+    for r in doc.get("results", []):
+        if not isinstance(r, dict) or r.get("type") != "image_result":
+            continue
+        props = r.get("properties")
+        entries.append({"type":"image_result", "source_website_url":r.get("url"),
+                        "image_url":props.get("url") if isinstance(props,dict) else None,
+                        "caption":r.get("title")})
+    result = image_results({"status":"completed", "output":[{"type":"web_search_call","results":entries}]})
+    return dict(result, provider="brave", cached=False)
+
+
 def image_search(w):
-    if not web_available():
+    provider = image_provider()
+    if not provider:
         raise LookupError("Online lookup is not configured.")
     wine = normalize(w,"cellar")
     # Use a cuvée name, not the stored producer-prefixed display name twice.
@@ -402,12 +452,19 @@ def image_search(w):
     query = {"producer":wine["producer"] if wine else w.get("producer"),
              "wine":wine["name"] if wine else w.get("wine"),
              "appellation":w.get("appellation"), "preferred_vintage":w.get("vintage"),"size":w.get("size")}
+    if provider == "brave":
+        # Representative product photos need not be from the recorded year.
+        terms = list(dict.fromkeys(text(query[k],100) for k in ("producer","wine","appellation") if text(query[k],100)))
+        q = " ".join(terms + ["wine bottle"])[:350]
+        with _lock:
+            _consume_budget()
+        return brave_image_results(_brave_images(q))
     key = "images-v2:" + hashlib.sha256(json.dumps([query,MODEL],sort_keys=True).encode()).hexdigest()
     with _lock:
         now = time.time()
         hit = _cache.get(key)
         if hit and now-hit[0] < 3600:
-            return dict(hit[1], cached=True)
+            return dict(hit[1], cached=True, provider="openai")
         _consume_budget()
         if len(_cache) > 100:
             _cache.clear()
@@ -426,7 +483,7 @@ def image_search(w):
         # Reuse actual results to avoid repeat charges, but do not pretend a
         # failed/empty search found a verified picture.
         _cache[key] = (now,result)
-        return dict(result,cached=False)
+        return dict(result,cached=False,provider="openai")
 
 
 def vision(blob, mime):

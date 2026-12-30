@@ -36,7 +36,7 @@ import secrets
 PLUS = os.environ.get("WINE_CELLAR_PLUS", "0") == "1"
 MQTT_PREFIX = "wine_cellar_plus" if PLUS else "wine_cellar"
 
-VERSION = "0.1.3"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
+VERSION = "0.1.4"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
 
 DB_TYPE = os.environ.get("DB_TYPE", "postgres")
 PORT = int(os.environ.get("PORT", "8099"))
@@ -2804,33 +2804,61 @@ _image_candidates = {}
 _image_candidates_lock = threading.RLock()
 
 
+def _prune_image_candidates():
+    with _image_candidates_lock:
+        stamp = time.monotonic()
+        for token in list(_image_candidates):
+            if _image_candidates[token]["expires"] <= stamp:
+                del _image_candidates[token]
+
+
 def _wine_image_identity(w):
     return tuple(str(w.get(k) or "") for k in ("producer","wine","vintage","vintage_unknown","size","color","type"))
 
 
-def suggest_product_images(wid):
+def suggest_product_images(wid, automatic=False):
     if not PLUS:
         raise ApiError(404, "Not found")
     w = get_wine(wid)
+    if automatic:
+        # Never charge for a search that would replace a saved/removed image.
+        # Try local reuse and the enabled free database first.
+        current = db.run("SELECT source FROM wc_images WHERE wine_id = ?", (wid,), fetch="one")
+        if not current or current["source"] == "none":
+            reuse_product_picture(w)
+            if AUTO_IMAGES and not current:
+                try:
+                    find_picture(wid)
+                except NetError:
+                    pass
+        current = db.run("SELECT source FROM wc_images WHERE wine_id = ?", (wid,), fetch="one")
+        if current and current["source"] != "none":
+            return {"images":[], "existingWine":wine_json(get_wine(wid))}
+        w = get_wine(wid)
     try:
         search = plus_lookup.image_search(w)
     except plus_lookup.LookupError as e:
         raise ApiError(502, str(e))
     identity = _wine_image_identity(w)
     stamp = time.monotonic()
+    provider = search.get("provider", "openai")
+    ttl = 600 if provider == "brave" else 3600
     out = []
     with _image_candidates_lock:
-        for token in list(_image_candidates):
-            if _image_candidates[token]["expires"] <= stamp:
-                del _image_candidates[token]
+        _prune_image_candidates()
         for r in search["images"]:
             token = secrets.token_urlsafe(24)
-            _image_candidates[token] = {"wid":wid,"identity":identity,"expires":stamp+3600,**r}
+            _image_candidates[token] = {"wid":wid,"identity":identity,"expires":stamp+ttl,
+                                        "provider":provider,**r}
             out.append({"token":token,"sourceUrl":r["sourceUrl"],"caption":r["caption"]})
         while len(_image_candidates) > 25:
             del _image_candidates[next(iter(_image_candidates))]
+    if out and provider == "brave":
+        cleanup = threading.Timer(ttl+1, _prune_image_candidates)
+        cleanup.daemon = True
+        cleanup.start()
     return {"images":out, "requiresConfirmation":True, "diagnostics":search["diagnostics"],
-            "sourcePages":search["sourcePages"], "cached":search.get("cached",False)}
+            "sourcePages":search["sourcePages"], "cached":search.get("cached",False), "provider":provider}
 
 
 def product_image_candidate(wid, token):
@@ -2868,7 +2896,12 @@ def choose_product_image(wid, data):
         if c["identity"] != _wine_image_identity(get_wine(wid)):
             raise ApiError(409, "The wine has changed. Search again.")
         source = c["sourceUrl"]
-        save_image(wid, c["data"], "web", source, urlparse(source).hostname or "Web image")
+        if c.get("provider") == "brave":
+            # The actual selected photo was fetched from the original host,
+            # not from Brave. Do not retain search results/URLs or proxy images.
+            save_image(wid, c["data"], "web", None, urlparse(c["imageUrl"]).hostname or "Web image")
+        else:
+            save_image(wid, c["data"], "web", source, urlparse(source).hostname or "Web image")
         return wine_json(get_wine(wid))
 
 
@@ -3234,7 +3267,7 @@ def price_worker():
 def app_config():
     n = db.run("SELECT COUNT(*) AS n FROM wc_sb", fetch="one")["n"]
     st, saved = app_settings()
-    return {"eurSek": st["sekRate"], "settings": st, "settingsSaved": saved, "autoPrices": AUTO_PRICES, "sbProducts": n, "sbUpdated": meta_get("sb_refreshed"), "labelAi": label_ai_on(), "labelProvider": "openai" if PLUS and plus_lookup.KEY else LABEL_PROVIDER, "plus": PLUS, "webLookup": plus_lookup.web_available(), "catalogProducts": db.run("SELECT COUNT(*) AS n FROM wc_plus_catalog", fetch="one")["n"]}
+    return {"eurSek": st["sekRate"], "settings": st, "settingsSaved": saved, "autoPrices": AUTO_PRICES, "sbProducts": n, "sbUpdated": meta_get("sb_refreshed"), "labelAi": label_ai_on(), "labelProvider": "openai" if PLUS and plus_lookup.KEY else LABEL_PROVIDER, "plus": PLUS, "webLookup": plus_lookup.web_available(), "imageLookup": bool(plus_lookup.image_provider()), "imageProvider": plus_lookup.image_provider(), "catalogProducts": db.run("SELECT COUNT(*) AS n FROM wc_plus_catalog", fetch="one")["n"]}
 
 
 # ---------------------------------------------------------------- label photo, read by Gemini or Claude
@@ -3549,7 +3582,7 @@ class Handler(BaseHTTPRequestHandler):
                 if method == "DELETE":
                     return self._send(200, remove_image(wid))
             if len(parts) == 4 and parts[2:4] == ["image","suggest"] and method == "POST":
-                return self._send(200, suggest_product_images(wid))
+                return self._send(200, suggest_product_images(wid, self._json().get("automatic") is True))
             if len(parts) == 5 and parts[2:4] == ["image","preview"] and method == "GET":
                 c = product_image_candidate(wid, parts[4])
                 return self._send(200, c["data"], c["mime"])

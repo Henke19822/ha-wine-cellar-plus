@@ -199,6 +199,85 @@ class PlusTests(unittest.TestCase):
             self.assertEqual(out["vintage"],2004)
             self.assertEqual(out["quantity"],1)
 
+    def test_brave_image_provider_and_original_only(self):
+        w = self.wine("Alpha", vintage=2004, place=self.display)
+        source = "https://example.com/wine"
+        original = "https://example.com/bottle.jpg"
+        valid = {"type":"image_result", "title":"Test Estate Alpha (2020)", "url":source,
+                 "properties":{"url":original}, "thumbnail":{"src":"https://imgs.search.brave.com/test"}}
+        response = {"type":"images", "results":[valid, valid,
+            dict(valid, url="https://vivino.com/wine"),
+            dict(valid, properties={"url":"http://example.com/no.jpg"}),
+            dict(valid, properties={}),
+        ]}
+        lookup._calls.clear()
+        with patch.object(lookup,"BRAVE_IMAGE_KEY","test-brave-key"), patch.object(lookup,"KEY","test"), \
+                patch.object(lookup,"WEB_ENABLED",True), patch.object(lookup,"_brave_images",return_value=response) as req, \
+                patch.object(lookup,"_responses") as openai:
+            self.assertEqual(lookup.image_provider(),"brave")
+            d=s.suggest_product_images(w["id"])
+            self.assertEqual(d["provider"],"brave")
+            self.assertFalse(d["cached"])
+            self.assertEqual(len(d["images"]),1)
+            self.assertEqual(d["diagnostics"]["rawImages"],5)
+            self.assertEqual(d["diagnostics"]["duplicates"],1)
+            self.assertEqual(d["diagnostics"]["blockedLinks"],1)
+            self.assertNotIn("2004",req.call_args.args[0])
+            self.assertIn("Test Estate Alpha",req.call_args.args[0])
+            self.assertNotIn("test-brave-key",json.dumps(d))
+            openai.assert_not_called()
+        token=d["images"][0]["token"]
+        data=b"\xff\xd8\xfftest"
+        with patch.object(s.plus_images,"download",return_value=(data,"image/jpeg")) as download:
+            out=s.choose_product_image(w["id"],{"token":token,"authorized":True})
+            download.assert_called_once_with(original)
+            self.assertEqual(out["vintage"],2004)
+            self.assertNotEqual(out.get("imgUrl"),source)
+            self.assertEqual(out["imgSource"],"web")
+
+    def test_auto_image_search_skips_existing_reused_and_removed(self):
+        raw=b"\xff\xd8\xfftest"
+        existing=self.wine("Alpha",vintage=2004)
+        other=self.wine("Alpha",vintage=2010)
+        removed=self.wine("Beta")
+        s.save_image(existing["id"],raw,"upload")
+        s.save_image(removed["id"],None,"removed")
+        with patch.object(lookup,"image_search") as paid:
+            self.assertTrue(s.suggest_product_images(existing["id"],automatic=True)["existingWine"]["img"])
+            self.assertTrue(s.suggest_product_images(other["id"],automatic=True)["existingWine"]["img"])
+            self.assertFalse(s.suggest_product_images(removed["id"],automatic=True)["existingWine"]["img"])
+            paid.assert_not_called()
+
+    def test_auto_image_search_skips_free_match_and_brave_error_no_fallback(self):
+        w=self.wine("Alpha")
+        def found(wid):
+            s.save_image(wid,b"\xff\xd8\xfftest","web")
+            return True
+        with patch.object(s,"AUTO_IMAGES",True),patch.object(s,"find_picture",side_effect=found),patch.object(lookup,"image_search") as paid:
+            self.assertTrue(s.suggest_product_images(w["id"],automatic=True)["existingWine"]["img"])
+            paid.assert_not_called()
+        with patch.object(lookup,"BRAVE_IMAGE_KEY","test"),patch.object(lookup,"KEY","test"),patch.object(lookup,"WEB_ENABLED",True), \
+                patch.object(lookup,"_brave_images",side_effect=lookup.LookupError("Unavailable")),patch.object(lookup,"_responses") as openai:
+            with self.assertRaises(s.ApiError):
+                s.suggest_product_images(w["id"])
+            openai.assert_not_called()
+
+    def test_brave_http_uses_fixed_endpoint_and_no_redirects(self):
+        from urllib.parse import urlparse, parse_qs
+        from unittest.mock import MagicMock
+        reply=MagicMock()
+        reply.__enter__.return_value.read.return_value=b'{"type":"images","results":[]}'
+        with patch.object(lookup,"BRAVE_IMAGE_KEY","abc"), patch.object(lookup.urllib.request,"build_opener") as opener:
+            opener.return_value.open.return_value=reply
+            self.assertEqual(lookup._brave_images("Luigi Righetti Villa Righetti wine bottle")["results"],[])
+            req=opener.return_value.open.call_args.args[0]
+            parsed=urlparse(req.full_url)
+            self.assertEqual(parsed.netloc,"api.search.brave.com")
+            self.assertEqual(parsed.path,"/res/v1/images/search")
+            self.assertEqual(parse_qs(parsed.query)["count"],["30"])
+            self.assertEqual(req.get_header("X-subscription-token"),"abc")
+            self.assertIsNone(opener.call_args.args[0].redirect_request(req,None,302,"",{},"https://other.example"))
+
     def test_free_image_year_preference_and_reuse(self):
         original=self.wine("Alpha",vintage=2004,place=self.display)
         older=self.wine("Alpha",vintage=1999,place=self.shelf)

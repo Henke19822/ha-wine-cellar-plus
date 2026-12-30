@@ -2005,7 +2005,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
         .catch(function (e) { photoErr.textContent = e.message; });
     }
     fileIn.addEventListener('change', function () { var f = fileIn.files[0]; fileIn.value = ''; if (f) takeFile(f); });
-    var imageAfterAdd = cfg.plus && adding && cfg.webLookup ? h('input',{type:'checkbox',id:'f_image_after_add'}) : null;
+    var imageAfterAdd = cfg.plus && adding && (cfg.imageLookup || cfg.webLookup) ? h('input',{type:'checkbox',id:'f_image_after_add',checked:true}) : null;
     var photoBox = h('div', { 'class': 'f' }, h('div', { 'class': 'lab', text: 'Picture' }), prev, photoBtn, pasteButton(takeFile, photoErr), cfg.plus ? null : readBtn,
       foundChk ? h('label', { 'class': 'note', 'for': 'f_found', style: 'display:flex;gap:8px;align-items:center' }, foundChk, 'Use the picture found online') : null,
       h('p', { 'class': 'note', text: 'You can also paste an image (Ctrl/⌘+V) or drop an image file here.' }),
@@ -2409,8 +2409,11 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
     function searchImages(confirmed) {
       if (!confirmed && !window.confirm(tr('Search the web for product photos? This can incur an additional API charge.'))) return;
       imageAI.disabled=true; msg.textContent=''; suggestions.replaceChildren(h('p',{'class':'note',text:'Searching…'}));
-      api('POST','api/wines/'+r.id+'/image/suggest').then(function(d){
+      api('POST','api/wines/'+r.id+'/image/suggest',{automatic:!!confirmed && !!searchNow}).then(function(d){
         suggestions.replaceChildren();
+        if (d.existingWine) {
+          setWine(d.existingWine); render(); dlg.close(); return;
+        }
         var di=d.diagnostics || {};
         var raw=di.rawImages || 0, accepted=d.images.length;
         if (!accepted) {
@@ -2420,7 +2423,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
         }
         if (d.diagnostics) {
           suggestions.appendChild(h('p',{'class':'sm',text: tr('Image results')+': '+raw+' · '+tr('Usable suggestions')+': '+accepted+
-            ' · '+tr('Web searches')+': '+(di.webCalls||0)+(d.cached?' · '+tr('Reused earlier search.'):'')}));
+            ' · '+tr('Web searches')+': '+(di.webCalls||0)+' · '+(d.provider==='brave'?'Brave Search':'OpenAI')+(d.cached?' · '+tr('Reused earlier search.'):'')}));
         }
         d.images.forEach(function(c){
           var chooseBtn = h('button',{type:'button','class':'btn',text:'Use this product picture',disabled:true,onclick:function(){
@@ -2442,7 +2445,7 @@ body.printlabels .dock,body.printmenu .dock{display:none!important}
         }
       }).catch(function(e){suggestions.replaceChildren();msg.textContent=e.message;}).then(function(){imageAI.disabled=false;});
     }
-    var imageAI = cfg.plus && cfg.webLookup ? h('button',{type:'button','class':'btn',text:'Search product images (AI)',onclick:function(){searchImages(false);}}) : null;
+    var imageAI = cfg.plus && (cfg.imageLookup || cfg.webLookup) ? h('button',{type:'button','class':'btn',text:cfg.imageProvider==='brave'?'Search product images (Brave)':'Search product images (AI)',onclick:function(){searchImages(false);}}) : null;
     // This opens the browser only; the HA app does not scrape Google Images.
     var googleImageLink = cfg.plus ? h('a',{'class':'btn',href:'https://www.google.com/search?tbm=isch&q='+encodeURIComponent([r.producer,wineNameOf(r.raw)||r.name,r.appellation,'wine bottle'].filter(Boolean).join(' ')),target:'_blank',rel:'noopener noreferrer',text:'Open Google Images'}) : null;
     var producerLink = cfg.plus && r.raw.lookup && r.raw.lookup.sourceUrl ? h('a',{'class':'btn',href:r.raw.lookup.sourceUrl,target:'_blank',rel:'noopener noreferrer',text:'Open wine source'}) : null;
