@@ -190,6 +190,59 @@ class PlusTests(unittest.TestCase):
         self.assertEqual(s._place_count(self.display),2)
         self.assertEqual(s.cellar_numbers()["byGrape"],[{"name":"Syrah","bottles":4},{"name":"Grenache","bottles":2},{"name":"Mourvèdre","bottles":2}])
 
+    def test_vintage_assessment_and_alert(self):
+        def candidate(year):
+            return dict(producer="Test Estate",name="Alpha",vintage=year,volume=750,color="Red",sourceUrl="https://example.com/wine",
+                        drinkWindow={"from":2025,"until":2029,"sourceUrl":"https://example.com/window"},
+                        criticScores=[{"source":"Example Critic","score":92,"scale":100,"url":"https://example.com/score"},
+                                      {"source":"Wrong scale","score":18,"scale":20,"url":"https://example.com/score"},
+                                      {"source":"Invented","score":99,"scale":100,"url":"https://invented.example/score"}])
+        response={"status":"completed","output":[
+            {"type":"web_search_call","action":{"sources":[{"url":"https://example.com/wine"},{"url":"https://example.com/window"},{"url":"https://example.com/score"}]}},
+            {"type":"message","content":[{"type":"output_text","text":json.dumps({"candidates":[candidate(2023),candidate(2022)]})}]}]}
+        lookup._cache.clear()
+        with patch.object(lookup,"KEY","test"),patch.object(lookup,"WEB_ENABLED",True),patch.object(lookup,"_responses",return_value=response):
+            w=self.wine("Alpha",vintage=2023,qty=2,place=self.display)
+            found=s.suggest_assessment(w["id"])["suggestions"]
+            self.assertEqual(len(found),1)
+            c=found[0]
+            self.assertEqual(c["drinkWindow"]["until"],2029)
+            self.assertEqual(len(c["criticScores"]),1)
+            with self.assertRaises(s.ApiError): s.apply_assessment(w["id"],{"token":c["token"]})
+            out=s.apply_assessment(w["id"],{"token":c["token"],"confirmed":True})
+            self.assertEqual((out["begin"],out["end"],out["quantity"]),(2025,2029,2))
+            self.assertEqual(out["windowSource"],"https://example.com/window")
+            self.assertEqual(out["criticScore"],{"score":92,"source":"Example Critic"})
+            s.apply_assessment(w["id"],{"token":c["token"],"confirmed":True})
+            self.assertEqual(len(s.list_reviews(w["id"])["reviews"]),1)
+            s.update_wine(w["id"],{"begin":2026,"end":2030,"windowSource":"https://www.wine-searcher.com/find/example/2023#t3"})
+            self.assertEqual(s.apply_assessment(w["id"],{"token":c["token"],"confirmed":True})["end"],2030)
+            self.assertEqual(s.drink_groups(2029),([],[]))
+            soon,past=s.drink_groups(2030)
+            self.assertEqual(s._bottles(soon),2)
+            self.assertIn("Test Estate",s.drink_digest_text(soon,past))
+            self.assertEqual(s._bottles(s.drink_groups(2031)[1]),2)
+            with self.assertRaises(s.ApiError): s.update_wine(w["id"],{"vintage":2024})
+            s.update_wine(w["id"],{"vintage":2024,"confirmIdentityChange":True})
+            with self.assertRaises(s.ApiError): s.apply_assessment(w["id"],{"token":c["token"],"confirmed":True})
+
+    def test_assessment_registration_restore_and_manual_source(self):
+        candidate=dict(producer="Test Estate",name="Alpha",vintage=2023,volume=750,color="Red",source="catalog",sourceUrl="https://example.com/wine",
+                       drinkWindow={"from":2025,"until":2029,"sourceUrl":"https://example.com/wine"},
+                       criticScores=[{"source":"Test Critic","score":91,"scale":100,"url":"https://example.com/wine"}])
+        w=self.wine("Alpha",vintage=2023,lookup=candidate,begin=2025,end=2029,windowSource="https://example.com/wine")
+        self.assertEqual(w["criticScore"],{"score":91,"source":"Test Critic"})
+        self.assertEqual(w["windowSource"],"https://example.com/wine")
+        other=self.wine("Alpha",vintage=2022,lookup=candidate)
+        self.assertIsNone(other["criticScore"])
+        s.restore_backup(s.export_json(),"replace")
+        w2=next(x for x in s.list_wines() if x["id"]==w["id"])
+        self.assertEqual(w2["windowSource"],"https://example.com/wine")
+        self.assertEqual(w2["criticScore"],w["criticScore"])
+        with self.assertRaises(s.ApiError): s.update_wine(w["id"],{"windowSource":"javascript:alert(1)"})
+        with self.assertRaises(s.ApiError): s.update_wine(w["id"],{"begin":2031})
+        self.assertEqual(s.update_wine(w["id"],{"end":2030})["windowSource"],"")
+
     def test_mqtt(self):
         a=self.wine(qty=2,place=self.display)
         b=self.wine(vintage=2021,qty=1,place=self.shelf)

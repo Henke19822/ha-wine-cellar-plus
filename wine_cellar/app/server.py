@@ -36,7 +36,7 @@ import secrets
 PLUS = os.environ.get("WINE_CELLAR_PLUS", "0") == "1"
 MQTT_PREFIX = "wine_cellar_plus" if PLUS else "wine_cellar"
 
-VERSION = "0.1.1"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
+VERSION = "0.1.2"  # keep in step with wine_cellar/config.yaml (test_api.py checks it)
 
 DB_TYPE = os.environ.get("DB_TYPE", "postgres")
 PORT = int(os.environ.get("PORT", "8099"))
@@ -366,6 +366,7 @@ class DB:
             ("wc_places", "hard_limit INTEGER NOT NULL DEFAULT 0"),
             ("wc_wines", "vintage_unknown INTEGER NOT NULL DEFAULT 0"),
             ("wc_wines", "lookup_json TEXT"),
+            ("wc_wines", "window_source TEXT"),
         ):
             try:
                 self.run("ALTER TABLE " + table + " ADD COLUMN " + ("IF NOT EXISTS " if DB_TYPE != "sqlite" else "") + field)
@@ -551,6 +552,7 @@ def wine_json(r, stock=None):
         "price": r.get("price") or 0,
         "quantity": r.get("quantity") or 0,
         "begin": r.get("begin_consume"),
+        "windowSource": r.get("window_source") or "",
         "end": r.get("end_consume"),
         "status": drink.status(r.get("begin_consume"), r.get("end_consume")),
         "likePercent": r.get("like_percent"),
@@ -565,6 +567,7 @@ def wine_json(r, stock=None):
         "imgCredit": r.get("img_credit") or "",
         "sb": ({"status": r.get("sb_status"), "price": r.get("sb_price"), "name": r.get("sb_name") or "", "number": r.get("sb_no") or "",
                 "vintage": r.get("sb_vintage"), "checked": iso(r.get("sb_ts"))} if r.get("sb_status") else None),
+        "criticScore": ({"score":r.get("critic_score"),"source":r.get("critic_source")} if r.get("critic_score") is not None else None),
         "imgUrl": r.get("img_url") if str(r.get("img_url") or "").startswith(("https://", "http://")) else "",
     }
 
@@ -620,6 +623,12 @@ def clean_wine(data, partial=False):
             out[key] = txt(data[key], 300)
     if "lookup" in data:
         out["lookup_json"] = lookup_payload(data["lookup"])
+    if "windowSource" in data:
+        v = txt(data["windowSource"],600)
+        u = plus_lookup.source_url(v)
+        if v and not u:
+            raise ApiError(400, "The drinking window source must be a public HTTPS link")
+        out["window_source"] = u or None
     if "notes" in data:
         out["notes"] = txt(data["notes"], 2000)
     if "ean" in data:
@@ -667,6 +676,8 @@ def label_of(r):
 # ---------------------------------------------------------------- operations
 WINE_SELECT = (
     "SELECT w.*, i.source AS img_source, i.checked_at AS img_ts, i.credit AS img_credit, i.source_url AS img_url, "
+    "(SELECT score FROM wc_reviews WHERE wine_id = w.id AND kind = 'critic' AND scale = 100 AND score IS NOT NULL ORDER BY id DESC LIMIT 1) AS critic_score, "
+    "(SELECT source FROM wc_reviews WHERE wine_id = w.id AND kind = 'critic' AND scale = 100 AND score IS NOT NULL ORDER BY id DESC LIMIT 1) AS critic_source, "
     "p.status AS sb_status, p.price AS sb_price, p.name AS sb_name, p.product_number AS sb_no, p.vintage AS sb_vintage, p.checked_at AS sb_ts "
     "FROM wc_wines w LEFT JOIN wc_images i ON i.wine_id = w.id AND i.data IS NOT NULL "
     "LEFT JOIN wc_prices p ON p.wine_id = w.id"
@@ -725,6 +736,10 @@ def create_wine(data):
     cols.setdefault("currency", app_settings()[0]["currency"] if PLUS else "EUR")
     place = _place_arg(data.get("placeId")) if cols["quantity"] > 0 else None
     wid = insert_wine(cols)
+    if PLUS:
+        c = saved_lookup(cols.get("lookup_json"))
+        if c and assessment_matches(c, get_wine(wid)):
+            import_assessment_reviews(wid, c.get("criticScores") or [])
     if cols["quantity"] > 0:
         add_checkin(wid, label_of(cols), "add", cols["quantity"], None, "Added to the cellar")
         if place:
@@ -740,8 +755,18 @@ def create_wine(data):
 def update_wine(wid, data):
     previous = get_wine(wid)
     cols = clean_wine(data, partial=True)
+    identity_changed = any(k in cols and cols[k] != previous.get(k) for k in ("producer","wine","vintage","vintage_unknown","size"))
+    if PLUS and identity_changed and db.run("SELECT id FROM wc_reviews WHERE wine_id = ? LIMIT 1", (wid,), fetch="one"):
+        if data.get("confirmIdentityChange") is not True:
+            raise ApiError(409, "Confirm that existing reviews apply to the changed wine identity, or remove them first.")
     if "lookup_json" not in cols and any(k in cols and cols[k] != previous.get(k) for k in ("producer", "wine", "vintage", "vintage_unknown", "size", "varietal", "color")):
         cols["lookup_json"] = None
+    if "window_source" not in cols and any(k in cols and cols[k] != previous.get(k) for k in ("begin_consume", "end_consume", "producer", "wine", "vintage", "vintage_unknown", "size")):
+        cols["window_source"] = None
+    b = cols.get("begin_consume", previous.get("begin_consume"))
+    e = cols.get("end_consume", previous.get("end_consume"))
+    if b and e and b > e:
+        raise ApiError(400, "Window start must not be after window end")
     if "quantity" in cols:
         raise ApiError(400, "Use the adjust action to change the bottle count")
     if not cols:
@@ -1462,6 +1487,81 @@ def add_review(wid, data):
     return review_json(db.run("SELECT * FROM wc_reviews WHERE id = ?", (r["id"],), fetch="one"))
 
 
+def assessment_matches(c, w):
+    mine = plus_lookup.normalize(w, "cellar")
+    if not mine or not isinstance(c.get("vintage"), int) or w.get("vintage_unknown"):
+        return False
+    return (plus_lookup.folded(c["producer"]) == plus_lookup.folded(mine["producer"])
+            and plus_lookup.folded(c["name"]) == plus_lookup.folded(mine["name"])
+            and c["vintage"] == mine["vintage"]
+            and (not mine["volume"] or not c.get("volume") or c["volume"] == mine["volume"])
+            and (not c.get("color") or c["color"] == mine["color"]))
+
+
+def import_assessment_reviews(wid, reviews):
+    existing = db.run("SELECT source, score, scale, url FROM wc_reviews WHERE wine_id = ? AND kind = 'critic'", (wid,), fetch="all")
+    keys = {(x["source"].casefold(),x["score"],x["scale"],x["url"]) for x in existing}
+    for r in reviews:
+        key = (r["source"].casefold(),r["score"],r["scale"],r["url"])
+        if key not in keys:
+            add_review(wid, {"kind":"critic",**r})
+            keys.add(key)
+
+
+_assessments = {}
+_assessments_lock = threading.Lock()
+
+
+def suggest_assessment(wid):
+    if not PLUS or not plus_lookup.web_available():
+        raise ApiError(400, "Online lookup is not configured.")
+    w = get_wine(wid)
+    mine = plus_lookup.normalize(w, "cellar")
+    if not mine or not isinstance(mine["vintage"], int) or w.get("vintage_unknown"):
+        raise ApiError(400, "Confirm the vintage before searching for scores or drinking windows.")
+    try:
+        q = plus_lookup.extract_query(mine["producer"] + " " + mine["name"])
+        candidates = plus_lookup.web_search(q, mine["vintage"], mine["volume"])
+    except plus_lookup.LookupError as e:
+        raise ApiError(502, str(e)) from None
+    results = []
+    stamp = time.monotonic()
+    with _assessments_lock:
+        for token in list(_assessments):
+            if _assessments[token]["expires"] <= stamp:
+                del _assessments[token]
+        for c in candidates:
+            if not assessment_matches(c, w) or not (c.get("drinkWindow") or c.get("criticScores")):
+                continue
+            token = secrets.token_urlsafe(24)
+            _assessments[token] = {"wid":wid,"expires":stamp+3600,"candidate":c}
+            results.append({"token":token,"drinkWindow":c.get("drinkWindow"),"criticScores":c.get("criticScores",[])})
+        while len(_assessments) > 25:
+            del _assessments[next(iter(_assessments))]
+    return {"suggestions":results}
+
+
+@atomic
+def apply_assessment(wid, data):
+    if not PLUS or data.get("confirmed") is not True:
+        raise ApiError(400, "Confirm the assessment before saving.")
+    token = str(data.get("token") or "")
+    with _assessments_lock:
+        a = _assessments.get(token)
+        if not a or a["wid"] != wid or a["expires"] < time.monotonic():
+            raise ApiError(404, "Assessment expired. Search again.")
+        c = a["candidate"]
+    w = get_wine(wid)
+    if not assessment_matches(c,w):
+        raise ApiError(409, "The wine has changed. Search again.")
+    window = c.get("drinkWindow")
+    if window and not w.get("begin_consume") and not w.get("end_consume"):
+        db.run("UPDATE wc_wines SET begin_consume = ?, end_consume = ?, window_source = ?, updated_at = ? WHERE id = ?",
+               (window["from"],window["until"],window["sourceUrl"],now(),wid))
+    import_assessment_reviews(wid,c.get("criticScores",[]))
+    return wine_json(get_wine(wid))
+
+
 def list_reviews(wid):
     get_wine(wid)
     rows = db.run("SELECT * FROM wc_reviews WHERE wine_id = ? ORDER BY id DESC", (wid,), fetch="all")
@@ -1818,9 +1918,6 @@ def drink_groups(year=None):
     """Wines in stock that are in the last year of their window, and wines that are past it."""
     year = year or drink.this_year()
     soon, past = [], []
-    grapes = {}
-    if PLUS:
-        out.update(red=0, white=0, rose=0, sparkling=0)
     for r in db.run("SELECT * FROM wc_wines WHERE quantity > 0", fetch="all"):
         s = drink.status(r.get("begin_consume"), r.get("end_consume"), year)
         if s == "soon":
@@ -2067,6 +2164,8 @@ def _wine_sensor_messages(wines, announce):
         data = {k:w[k] for k in ("id", "producer", "wine", "vintage", "size", "color", "type", "country", "region", "appellation", "varietal", "quantity", "begin", "end", "status", "value", "currency")}
         data["locations"] = [{"name": places.get(s["placeId"], ""), "quantity": s["qty"]} for s in w["stock"]]
         data["unplaced"] = max(0, w["quantity"] - sum(s["qty"] for s in w["stock"]))
+        data["window_source"] = w.get("windowSource") or None
+        data["critic_score"] = w.get("criticScore")
         data["wine_name"] = w["producer"] + " · " + w["wine"] + " · " + str(w["vintage"])
         if w.get("lookup"):
             data["source"] = w["lookup"].get("sourceName") or w["lookup"].get("source")
@@ -2340,7 +2439,7 @@ def restore_backup(raw, confirm=""):
                           txt(w.get("designation"), 300), txt(w.get("vineyard"), 300), txt(w.get("country"), 300), txt(w.get("region"), 300),
                           txt(w.get("subregion"), 300), txt(w.get("appellation"), 300), txt(w.get("size"), 40), txt(w.get("currency"), 8) or "EUR",
                           max(0.0, num(w.get("value"))), max(0.0, num(w.get("price"))), qty, window[0], window[1], lp, _int(w.get("likeVotes"), 0),
-                          txt(w.get("location"), 300), txt(w.get("notes"), 2000), ean if 8 <= len(ean) <= 14 else "", stamp, stamp, int(w.get("vintage") == "Unknown"), lookup_payload(w.get("lookup"))))
+                          txt(w.get("location"), 300), txt(w.get("notes"), 2000), ean if 8 <= len(ean) <= 14 else "", stamp, stamp, int(w.get("vintage") == "Unknown"), lookup_payload(w.get("lookup")), plus_lookup.source_url(w.get("windowSource")) or None))
         have = {}
         for s in (w.get("stock") if isinstance(w.get("stock"), list) else []):
             pid, q = _int(s.get("placeId")) if isinstance(s, dict) else None, _int(s.get("qty"), 0) if isinstance(s, dict) else 0
@@ -2403,8 +2502,8 @@ def restore_backup(raw, confirm=""):
                 cur.execute("DELETE FROM " + t)
             put("INSERT INTO wc_places (id, name, kind, pos, temp_entity, hum_entity, capacity, hard_limit) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", place_rows)
             put("INSERT INTO wc_wines (id, iwine, color, type, vintage, producer, wine, varietal, designation, vineyard, country, region, subregion, appellation, size, "
-                "currency, value, price, quantity, begin_consume, end_consume, like_percent, like_votes, location, notes, ean, created_at, updated_at, vintage_unknown, lookup_json) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", wine_rows)
+                "currency, value, price, quantity, begin_consume, end_consume, like_percent, like_votes, location, notes, ean, created_at, updated_at, vintage_unknown, lookup_json, window_source) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", wine_rows)
             put("INSERT INTO wc_stock (wine_id, place_id, qty, note) VALUES (?, ?, ?, ?)", stock_rows)
             put("INSERT INTO wc_images (wine_id, data, mime, source, source_url, credit, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)", image_rows)
             put("INSERT INTO wc_checkins (id, wine_id, label, kind, delta, rating, note, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", checkin_rows)
@@ -3419,6 +3518,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"tags": list_tags(wid)})
                 if method == "POST":
                     return self._send(201, add_tag(wid, self._json()))
+            if len(parts) == 4 and parts[2] == "assessment" and method == "POST":
+                if parts[3] == "suggest":
+                    return self._send(200, suggest_assessment(wid))
+                if parts[3] == "apply":
+                    return self._send(200, apply_assessment(wid, self._json()))
             if len(parts) == 3 and parts[2] == "reviews":
                 if method == "GET":
                     return self._send(200, list_reviews(wid))

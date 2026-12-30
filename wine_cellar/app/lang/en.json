@@ -873,6 +873,22 @@
   "Blends count once for each grape.": "Blends count once for each grape.",
   "There are not that many unplaced bottles left": "There are not that many unplaced bottles left",
   "Search these wines": "Search these wines",
-  "Search wines to drink": "Search wines to drink"
+  "Search wines to drink": "Search wines to drink",
+  "Drinking window source": "Drinking window source",
+  "Drinking window source (optional)": "Drinking window source (optional)",
+  "The drinking window source must be a public HTTPS link": "The drinking window source must be a public HTTPS link",
+  "Search scores and drinking window (AI)": "Search scores and drinking window (AI)",
+  "Search the web for scores and drinking windows? This may incur an API charge.": "Search the web for scores and drinking windows? This may incur an API charge.",
+  "No sourced score or drinking window found for this exact vintage.": "No sourced score or drinking window found for this exact vintage.",
+  "Save this assessment": "Save this assessment",
+  "Check the sources before saving. An existing drinking window will not be overwritten.": "Check the sources before saving. An existing drinking window will not be overwritten.",
+  "Find reviews on Wine-Searcher": "Find reviews on Wine-Searcher",
+  "Enter scores you have permission to use, with the original scale and a link. AI searches only permitted sources.": "Enter scores you have permission to use, with the original scale and a link. AI searches only permitted sources.",
+  "Confirm the vintage before searching for scores or drinking windows.": "Confirm the vintage before searching for scores or drinking windows.",
+  "Confirm the assessment before saving.": "Confirm the assessment before saving.",
+  "Assessment expired. Search again.": "Assessment expired. Search again.",
+  "The wine has changed. Search again.": "The wine has changed. Search again.",
+  "The wine identity has changed. Continue only if existing reviews and drinking window still apply.": "The wine identity has changed. Continue only if existing reviews and drinking window still apply.",
+  "Confirm that existing reviews apply to the changed wine identity, or remove them first.": "Confirm that existing reviews apply to the changed wine identity, or remove them first."
  }
 }

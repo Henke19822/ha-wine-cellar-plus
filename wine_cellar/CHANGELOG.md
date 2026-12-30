@@ -1,5 +1,11 @@
 # Changelog
 
+## Plus 0.1.2 (preview)
+- Precise-vintage, source-linked 100-point critic scores and explicit drinking windows in lookup suggestions.
+- Optional assessment search for a saved wine; no stock changes or overwrite of existing drinking windows.
+- Manual drinking-window source, linked reviews, latest native 100-point score on wine cards and MQTT; source data included in backups.
+- Fixed a Plus-only bug in the weekly drink-alert calculation and added regression tests.
+
 ## Plus 0.1.1 (preview)
 - Storage choice immediately after bottle quantity; display-shelf space hint.
 - Prefer local matches, persist recent successful web lookups, bound web tool calls and context size.

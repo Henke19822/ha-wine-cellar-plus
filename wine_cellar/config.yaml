@@ -1,5 +1,5 @@
 name: Wine Cellar Plus
-version: "0.1.1"
+version: "0.1.2"
 slug: wine_cellar_plus
 description: Your wine cellar in Home Assistant. Bottles, barcode scanning and labels, pictures, food pairing, cellar climate, wine list, stats and export. Works out of the box, no database to set up.
 url: https://github.com/Henke19822/ha-wine-cellar-plus

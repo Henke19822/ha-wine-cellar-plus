@@ -99,6 +99,37 @@ def extract_query(value):
         return {"query":"", "article":"", "ean":q}
     return {"query":q, "article":"", "ean":""}
 
+def assessment_fields(r, year, source, allowed_urls=None):
+    """Only explicit assessments for a known vintage, with their own linked sources."""
+    if not isinstance(year, int) or source not in ("web", "catalog"):
+        return None, []
+    def checked_url(v):
+        u = source_url(v, blocked=source == "web")
+        return u if u and (allowed_urls is None or u.rstrip("/") in allowed_urls) else ""
+    window = r.get("drinkWindow")
+    out = None
+    if isinstance(window, dict):
+        b, e = vintage(window.get("from")), vintage(window.get("until"))
+        u = checked_url(window.get("sourceUrl"))
+        if isinstance(b, int) and isinstance(e, int) and year <= b <= e <= 2199 and u:
+            out = {"from":b,"until":e,"sourceUrl":u}
+    reviews, seen = [], set()
+    for review in (r.get("criticScores") or [])[:8] if isinstance(r.get("criticScores"),list) else []:
+        if not isinstance(review,dict):
+            continue
+        name, url = text(review.get("source"),80), checked_url(review.get("url"))
+        score = number(review.get("score"),1,100)
+        if str(review.get("scale")) != "100" or not name or not url or score is None:
+            continue
+        key = (name.casefold(),score,url)
+        if key not in seen:
+            reviews.append({"source":name,"score":score,"scale":100,"url":url})
+            seen.add(key)
+        if len(reviews) >= 4:
+            break
+    return out, reviews
+
+
 def normalize(r, source, allowed_urls=None):
     """Only import bounded, structured fields; no executable markup, no property guesses."""
     if not isinstance(r, dict):
@@ -134,6 +165,7 @@ def normalize(r, source, allowed_urls=None):
     code = text(r.get("article") or r.get("productNumber"), 16)
     ean = text(r.get("ean") or r.get("code"), 14)
     n = vintage(r.get("vintage"))
+    window, reviews = assessment_fields(r, n, source, allowed_urls)
     return {"producer":producer, "name":name, "vintage":n, "volume":volume(r.get("volume") or r.get("size")),
             "color":color if color in COLORS else "", "style":style if style in STYLES else "",
             "country":text(r.get("country"), 100), "region":text(r.get("region") or r.get("originLevel1"), 100),
@@ -143,7 +175,7 @@ def normalize(r, source, allowed_urls=None):
             "ean":ean if ean.isdigit() and 8 <= len(ean) <= 14 else "",
             "catalogPrice":number(r.get("catalogPrice", r.get("price")), 0, 1000000) if source=="catalog" else None,
             "source":source, "sourceUrl":url, "sourceName":text(r.get("sourceName"), 120),
-            "asOf":text(r.get("asOf"), 30)}
+            "asOf":text(r.get("asOf"), 30), "drinkWindow":window, "criticScores":reviews}
 
 def identity(c):
     return (folded(c["producer"]), folded(c["name"]), c.get("vintage"), c.get("volume"),
@@ -248,7 +280,7 @@ def _output(doc):
 
 def cache_key(q, year=None, size=None):
     query = {"name":folded(q.get("query")), "article":q.get("article"), "ean":q.get("ean"),
-             "observed_vintage":year, "observed_volume_ml":size, "model":MODEL, "schema":2}
+             "observed_vintage":year, "observed_volume_ml":size, "model":MODEL, "schema":3}
     return hashlib.sha256(json.dumps(query,sort_keys=True).encode()).hexdigest()
 
 
@@ -278,6 +310,9 @@ def web_search(q, year=None, size=None):
                  "Do not buy or offer wine, only identify existing bottles. Return one JSON object with candidates array, at most 5. "
                  "Each object: producer, name (cuvée only), vintage (integer or explicit NV, otherwise null), volume (ml), color (Red, White or Rosé), style (Dry, Off-dry, Sparkling, Sweet), "
                  "country, region, appellation, varietal, abv, taste (short original paraphrase), usage, article, ean, sourceUrl (exact cited HTTPS URL), sourceName. "
+                 "Also include drinkWindow {from,until,sourceUrl} ONLY if an explicit full drinking interval for this precise vintage is published; no inferred years, ageing potential or open-ended claims converted into a window. "
+                 "Include criticScores array (max 4): {source (named critic/publication),score,scale (100),url (exact cited source)} ONLY for explicit native 100-point scores for this vintage, published by the critic, winery or authorized importer. Never convert scales, average scores, quote reviews, or use undocumented scores. "
+                 "Each assessment requires its own cited URL. If none are available, use null and an empty array, respectively. "
                  "All uncertain values null; preserve differences between wine variants and vintages. Only give information stated by the cited source "
                  "for that precise edition; do not infer grape composition or vintage from a reused product number. No results is an empty array. No markdown.")
         doc = _responses({"model":MODEL,"store":False,"instructions":rules,"input":json.dumps(query,ensure_ascii=False),

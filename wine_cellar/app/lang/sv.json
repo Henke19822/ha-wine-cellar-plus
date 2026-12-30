@@ -872,6 +872,22 @@
   "Blends count once for each grape.": "En blandning räknas en gång för varje druva.",
   "There are not that many unplaced bottles left": "Det finns inte så många flaskor utan lagerplats.",
   "Search these wines": "Sök bland vinerna",
-  "Search wines to drink": "Sök vin att öppna"
+  "Search wines to drink": "Sök vin att öppna",
+  "Drinking window source": "Källa för drickfönster",
+  "Drinking window source (optional)": "Källa för drickfönster (valfritt)",
+  "The drinking window source must be a public HTTPS link": "Källan för drickfönstret måste vara en offentlig HTTPS-länk",
+  "Search scores and drinking window (AI)": "Sök betyg och drickfönster (AI)",
+  "Search the web for scores and drinking windows? This may incur an API charge.": "Söka på webben efter betyg och drickfönster? Det kan medföra en API-kostnad.",
+  "No sourced score or drinking window found for this exact vintage.": "Inget källbelagt betyg eller drickfönster hittades för exakt denna årgång.",
+  "Save this assessment": "Spara dessa uppgifter",
+  "Check the sources before saving. An existing drinking window will not be overwritten.": "Kontrollera källorna innan du sparar. Befintligt drickfönster skrivs inte över.",
+  "Find reviews on Wine-Searcher": "Hitta omdömen på Wine-Searcher",
+  "Enter scores you have permission to use, with the original scale and a link. AI searches only permitted sources.": "Ange betyg du får använda, med originalskalan och en länk. AI-sökningen använder endast tillåtna källor.",
+  "Confirm the vintage before searching for scores or drinking windows.": "Bekräfta årgången innan du söker betyg eller drickfönster.",
+  "Confirm the assessment before saving.": "Bekräfta uppgifterna innan du sparar.",
+  "Assessment expired. Search again.": "Förslaget har gått ut. Sök igen.",
+  "The wine has changed. Search again.": "Vinet har ändrats. Sök igen.",
+  "The wine identity has changed. Continue only if existing reviews and drinking window still apply.": "Vinets identitet har ändrats. Fortsätt bara om befintliga omdömen och drickfönster fortfarande gäller.",
+  "Confirm that existing reviews apply to the changed wine identity, or remove them first.": "Bekräfta att befintliga omdömen gäller vinets ändrade identitet, eller ta bort dem först."
  }
 }

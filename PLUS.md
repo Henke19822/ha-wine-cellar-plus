@@ -1,4 +1,4 @@
-# Wine Cellar Plus 0.1.1 — preview
+# Wine Cellar Plus 0.1.2 — preview
 
 This fork preserves Niklas Schwarz's work under Apache-2.0. It is not a production release yet. Original installation is unaffected.
 
@@ -44,6 +44,12 @@ entities:
 ```
 
 Sparkling is a style, included in its corresponding colour as well; do not add it to the colour totals. The bottle-count sensor has a `by_grape` attribute (up to 30 named grapes, ordered by bottle count). A standard Markdown card can render that list, or use the existing Stats view for details. No extra HACS card is necessary.
+
+## Critic scores and drinking windows
+
+New lookup candidates may include original 100-point critic scores and an explicitly published full drinking interval for the exact vintage. A separate cited link is required for every assessment. No conversion of other scales, guessed years, copied tasting notes, or automatic searches of Wine-Searcher/CellarTracker. The latest stored native 100-point critic score and its source are shown on the wine card; the existing reviews section retains individual review sources and original scores. For a registered wine, open Scores and reviews → Search scores and drinking window (AI), inspect the suggested links and save. This may incur an additional search charge, does not alter stock, does not overwrite existing drinking windows, and avoids duplicate identical reviews.
+
+Manually enter a drinking window and optional HTTPS source link in Edit, or enter a score with a source and original scale in Scores and reviews. The Wine-Searcher link opens in the browser; it is never scraped. Wine-Searcher's separate licensed API is not required or connected. In Alerts and sensors, enable the weekly reminder, choose day/time and optionally the HA notify service. The digest includes bottles with a window ending this year or already past, not all wines that are ready. The window is a quality recommendation, not an expiry date. The new fields survive backups and are published via per-wine MQTT attributes.
 
 ## Catalogue and source policy
 
@@ -92,6 +98,6 @@ Run locally with Python 3, `DB_TYPE=sqlite SQLITE_PATH=/tmp/wine-plus.db WINE_CE
 - `python3 test_ui.py`: upstream Playwright browser checks; requires Chromium.
 - `python3 test_plus_ui.py`: Plus browser flow; requires Chromium.
 
-The owner successfully tested wine identification in 0.1.0. The new 0.1.1 image search, cost limits and MQTT dashboard additions have not been tested against a live Home Assistant or paid OpenAI API. Test before using for your only inventory copy. PostgreSQL compatibility of the Plus additions has not been integration-tested; the normal HA app uses SQLite. If MQTT is enabled and publishing fails, retained data may be stale; active wine sensors expire after four minutes without updates. Disable sensors before uninstalling to remove retained Discovery topics. Exclude individual sensors from Recorder if desired.
+The owner successfully tested wine identification in 0.1.0. The new image search, assessments, cost limits and MQTT dashboard additions have not been tested against a live Home Assistant or paid OpenAI API. Test before using for your only inventory copy. PostgreSQL compatibility of the Plus additions has not been integration-tested; the normal HA app uses SQLite. If MQTT is enabled and publishing fails, retained data may be stale; active wine sensors expire after four minutes without updates. Disable sensors before uninstalling to remove retained Discovery topics. Exclude individual sensors from Recorder if desired.
 
 Upstream LICENSE/NOTICE and authorship are retained. Do not commit credentials, private cellar data, or restricted catalogue files.
